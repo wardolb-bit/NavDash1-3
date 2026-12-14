@@ -4,6 +4,7 @@ import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getAisWebSocketUrl } from "../lib/aisWebSocket";
 import { calculateNavigationSolution, logicalRouteLegIndex } from "../lib/navigationSolution";
 import { useBridgeTheme } from "../lib/useBridgeTheme";
+import { BridgeWaypointEtaList } from "../components/BridgeWaypointEtaList";
 import {
   normalizeRouteWaypoints,
   parseRtzRouteXml,
@@ -367,7 +368,14 @@ export default function NavDashConsole() {
 
           <aside className="min-w-[330px] max-[900px]:min-w-0">
             <section id="bc-v2-instruments" className={`flex min-h-[650px] h-full flex-col border ${panel}`}>
-              <div className="bc2-rail-title border-b border-white/10 p-3.5"><span className={`block text-[8px] font-black tracking-[.16em] ${day ? "text-[#52606d]" : "text-wardGold"}`}>VOYAGE</span><b id="bc2-route" className={`mt-2 block truncate text-lg font-black ${day ? "text-[#1f3a56]" : "text-wardGold"}`}>{routeName}</b><small id="bc2-dest" className="mt-1.5 block truncate text-[11px] text-slate-400">{destination?.name || "--"}</small></div>
+              <div className="bc2-rail-title border-b border-white/10 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`block text-[8px] font-black tracking-[.16em] ${day ? "text-[#52606d]" : "text-wardGold"}`}>VOYAGE</span>
+                  <BridgeWaypointEtaList day={day} />
+                </div>
+                <b id="bc2-route" className={`mt-2 block truncate text-lg font-black ${day ? "text-[#1f3a56]" : "text-wardGold"}`}>{routeName}</b>
+                <small id="bc2-dest" className="mt-1.5 block truncate text-[11px] text-slate-400">{destination?.name || "--"}</small>
+              </div>
               <div className="bc2-pos border-b border-white/10 p-3.5"><label className="block text-[8px] font-black tracking-[.16em] text-slate-500">OWN SHIP</label><strong id="bc2-lat" className="mt-1 block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LAT ${ddm(ownShip.lat, true)}` : "--"}</strong><strong id="bc2-lon" className="block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LON ${ddm(ownShip.lon, false)}` : "--"}</strong></div>
               <div className="bc2-big-grid grid grid-cols-2 border-b border-white/10">
                 <div className="border-b border-r border-white/10 p-3"><label>COG</label><strong id="bc2-cog">{ownShip ? `${ownShip.cog.toFixed(1)}°` : "--"}</strong></div>

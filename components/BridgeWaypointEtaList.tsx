@@ -32,7 +32,7 @@ function localEta(at:number,zone:number){
  const stamp=`${date.getUTCDate().toString().padStart(2,"0")} ${date.toLocaleString("en-US",{month:"short",timeZone:"UTC"})} ${date.getUTCHours().toString().padStart(2,"0")}:${date.getUTCMinutes().toString().padStart(2,"0")}`;
  return stamp;
 }
-export function BridgeWaypointEtaList(){
+export function BridgeWaypointEtaList({ day }: { day: boolean }){
  const [route,setRoute]=useState<Route|null>(null);
  const [fix,setFix]=useState<Fix|null>(null);
  const [now,setNow]=useState(Date.now());
@@ -73,7 +73,6 @@ export function BridgeWaypointEtaList(){
   load();connect();
   return ()=>{alive=false;window.clearInterval(timer);window.clearTimeout(retry);window.removeEventListener("navdash-route-state-updated",sync);if(ws){ws.onclose=null;ws.close();}};
  },[]);
- const day=typeof document!=="undefined"&&(document.documentElement.dataset.navdashTheme==="day"||document.documentElement.classList.contains("day-mode"));
  const good=!!fix&&now-fix.received<45000&&fix.sog>0.1;
  const speed=good?fix!.sog:NaN;
  const rows=route?.waypoints.map((wp,index)=>{
@@ -88,8 +87,8 @@ export function BridgeWaypointEtaList(){
   return {wp,index,passed,nm,zone,eta};
  })||[];
  return <>
-  <button type="button" onClick={()=>setOpen(v=>!v)} style={{position:"fixed",right:0,top:"44%",zIndex:1150,border:"1px solid #4b8799",borderRadius:"7px 0 0 7px",background:day?"#e6f1f5":"#102b3c",color:day?"#15354b":"#d6eef3",fontSize:11,fontWeight:700,letterSpacing:".08em",padding:"12px 9px",writingMode:"vertical-rl"}}>
-   WP ETAS {open?"◂":"▸"}
+  <button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} className="shrink-0 whitespace-nowrap rounded border border-[#4b8799] px-2 py-1 text-[10px] font-bold tracking-[.08em]" style={{background:day?"#e6f1f5":"#102b3c",color:day?"#15354b":"#d6eef3"}}>
+   WP ETAs
   </button>
   {open&&<section style={{position:"fixed",right:38,top:"34%",zIndex:1150,width:"min(490px,calc(100vw - 36px))",maxHeight:"min(66vh,600px)",overflow:"auto",background:day?"#f5fafc":"#0b2332",color:day?"#183747":"#d8edf5",border:"1px solid #48768a",borderRadius:9,boxShadow:"0 12px 35px #0007",padding:12,fontSize:12}}>
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
