@@ -87,7 +87,7 @@ export function BridgeWaypointEtaList({ day }: { day: boolean }){
   return {wp,index,passed,nm,zone,eta};
  })||[];
  return <>
-  <button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} className="shrink-0 whitespace-nowrap rounded border border-[#4b8799] px-2 py-1 text-[10px] font-bold tracking-[.08em]" style={{background:day?"#e6f1f5":"#102b3c",color:day?"#15354b":"#d6eef3"}}>
+  <button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} className="relative z-[1150] shrink-0 whitespace-nowrap rounded border border-[#4b8799] px-2 py-1 text-[10px] font-bold tracking-[.08em]" style={{background:day?"#e6f1f5":"#102b3c",color:day?"#15354b":"#d6eef3"}}>
    WP ETAs
   </button>
   {open&&<section style={{position:"fixed",right:38,top:"34%",zIndex:1150,width:"min(490px,calc(100vw - 36px))",maxHeight:"min(66vh,600px)",overflow:"auto",background:day?"#f5fafc":"#0b2332",color:day?"#183747":"#d8edf5",border:"1px solid #48768a",borderRadius:9,boxShadow:"0 12px 35px #0007",padding:12,fontSize:12}}>
