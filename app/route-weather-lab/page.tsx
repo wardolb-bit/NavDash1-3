@@ -294,9 +294,17 @@ export default function RouteWeatherLabPage() {
     () => ownShip ? projectPositionOntoRouteGeometry(ownShip, liveRouteGeometry) : null,
     [ownShip, liveRouteGeometry],
   );
-  const liveRouteAnchor = liveRouteProjection && liveRouteProjection.crossTrackNm <= LIVE_ROUTE_ANCHOR_MAX_XTE_NM
+  const nearbyShip = liveRouteProjection && liveRouteProjection.crossTrackNm <= LIVE_ROUTE_ANCHOR_MAX_XTE_NM
     ? liveRouteProjection
     : null;
+
+  // Keep the AIS marker visible while planning from the route origin.
+  const departureMs = new Date(departure).getTime();
+  const nowMs = Date.now();
+  const planningAhead = departureMs > nowMs;
+  const liveRouteAnchor = planningAhead || (ownShip && ownShip.receivedAtMs < departureMs)
+    ? null
+    : nearbyShip;
 
   useEffect(() => {
     try {
@@ -654,7 +662,7 @@ export default function RouteWeatherLabPage() {
     return weather.frames[frameIndex]?.points || [];
   }, [weather, encounter, mode, frameIndex]);
 
-  const outlookReferenceMs = liveRouteAnchor && ownShip ? ownShip.receivedAtMs : Date.now();
+  const outlookReferenceMs = liveRouteAnchor && ownShip ? ownShip.receivedAtMs : planningAhead ? departureMs : nowMs;
   const timelinePoints = useMemo(() => {
     const start = outlookReferenceMs;
     return encounter.map((point, index) => ({ point, index }))
@@ -801,7 +809,7 @@ export default function RouteWeatherLabPage() {
         weatherPopupRef.current = null;
       }
 
-      if (liveRouteAnchor && ownShip) {
+      if (nearbyShip && ownShip) {
         L.circleMarker([ownShip.lat, longitudeNearReference(ownShip.lon, displayReferenceLon)], {
           radius: 7,
           color: "#071019",
@@ -809,7 +817,7 @@ export default function RouteWeatherLabPage() {
           fillColor: "#f1d56b",
           fillOpacity: 1,
         }).bindTooltip(
-          `<b>LIVE OWN SHIP</b><br/>${liveRouteAnchor.distanceNm.toFixed(1)} NM along route<br/>XTE ${liveRouteAnchor.crossTrackNm.toFixed(2)} NM`,
+          `<b>LIVE OWN SHIP</b><br/>${nearbyShip.distanceNm.toFixed(1)} NM along route<br/>XTE ${nearbyShip.crossTrackNm.toFixed(2)} NM`,
           { direction: "top", opacity: 0.98 },
         ).addTo(layer);
       }
@@ -825,7 +833,7 @@ export default function RouteWeatherLabPage() {
       }
     }
     drawWeather();
-  }, [displayedPoints, showWind, showSeas, mode, selectedFrame, route, activeTimelineIndex, expectedVesselNm, liveRouteAnchor, ownShip]);
+  }, [displayedPoints, showWind, showSeas, mode, selectedFrame, route, activeTimelineIndex, expectedVesselNm, liveRouteAnchor, nearbyShip, ownShip]);
 
   async function loadRouteFile(file: File) {
     try {
@@ -968,7 +976,7 @@ export default function RouteWeatherLabPage() {
           {weather && mode === "time" && <div className="mt-2 border border-slate-800 bg-[#050a0f] p-3"><div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black"><span className="text-slate-400">WEATHER TIME</span><span className="text-cyan-300">{selectedFrame ? formatWhen(new Date(selectedFrame.validAt)) : "--"}</span></div><input className="w-full accent-amber-400" type="range" min={0} max={Math.max(0, weather.frames.length - 1)} value={frameIndex} onChange={(e) => setFrameIndex(Number(e.target.value))} /><div className="mt-2 flex justify-between text-[9px] text-slate-500"><span>EARLIEST</span><span>{liveRouteAnchor ? `AIS ANCHORED • ${liveRouteAnchor.distanceNm.toFixed(0)} NM ALONG ROUTE` : "GHOST VESSEL USES DEPARTURE + SPEED"}</span><span>LATEST</span></div></div>}
         </section>
         <aside className="space-y-2">
-          <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">VOYAGE</div><div className="mt-1 truncate text-sm font-black text-cyan-200">{routeName}</div><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-[9px] font-black text-slate-500">DEPARTURE<input type="datetime-local" value={departure} onChange={(e) => { const next = e.target.value; setDeparture(next); try { window.localStorage.setItem(ROUTE_WEATHER_DEPARTURE_KEY, next); } catch {} }} className="mt-1 w-full border border-slate-700 bg-[#050a0f] px-2 py-2 text-sm text-slate-100" /></label><label className="text-[9px] font-black text-slate-500">SPEED KT<input type="number" min="1" max="30" step="0.1" value={speedKt} onChange={(e) => { const next = Math.max(1, Number(e.target.value) || 1); setSpeedKt(next); try { window.localStorage.setItem(ROUTE_WEATHER_SPEED_KEY, String(next)); } catch {} }} className="mt-1 w-full border border-slate-700 bg-[#050a0f] px-2 py-2 text-sm text-slate-100" /></label></div><div className="mt-3 grid grid-cols-3 gap-2 text-center"><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">WPTS</div><div className="font-black">{route.length || "--"}</div></div><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">NM</div><div className="font-black">{route.length ? totalNm.toFixed(0) : "--"}</div></div><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">HOURS</div><div className="font-black">{route.length ? (totalNm / speedKt).toFixed(1) : "--"}</div></div></div></section>
+          <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">VOYAGE</div><div className="mt-1 truncate text-sm font-black text-cyan-200">{routeName}</div><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-[9px] font-black text-slate-500">DEPARTURE (LOCAL)<input type="datetime-local" value={departure} onChange={(e) => { const next = e.target.value; setDeparture(next); try { window.localStorage.setItem(ROUTE_WEATHER_DEPARTURE_KEY, next); } catch {} }} className="mt-1 w-full border border-slate-700 bg-[#050a0f] px-2 py-2 text-sm text-slate-100" /></label><label className="text-[9px] font-black text-slate-500">SPEED KT<input type="number" min="1" max="30" step="0.1" value={speedKt} onChange={(e) => { const next = Math.max(1, Number(e.target.value) || 1); setSpeedKt(next); try { window.localStorage.setItem(ROUTE_WEATHER_SPEED_KEY, String(next)); } catch {} }} className="mt-1 w-full border border-slate-700 bg-[#050a0f] px-2 py-2 text-sm text-slate-100" /></label></div><div className="mt-3 grid grid-cols-3 gap-2 text-center"><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">WPTS</div><div className="font-black">{route.length || "--"}</div></div><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">NM</div><div className="font-black">{route.length ? totalNm.toFixed(0) : "--"}</div></div><div className="border border-slate-800 bg-[#050a0f] p-2"><div className="text-[8px] text-slate-500">HOURS</div><div className="font-black">{route.length ? (totalNm / speedKt).toFixed(1) : "--"}</div></div></div><div className="mt-2 text-[10px] font-bold text-slate-500">{liveRouteAnchor ? "ETAs from live AIS position" : "ETAs from departure at route start"}</div></section>
           <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="flex items-center justify-between"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">MAX SEAS · NEXT 24 HOURS</div><span className="text-[9px] font-black text-cyan-300">WW3</span></div><div className="mt-2 text-4xl font-black text-[#f1d56b]">{maxSeas?.waveHeightFt == null ? "NO WAVE DATA" : `${maxSeas.waveHeightFt.toFixed(1)} ft`}</div>{maxSeas?.wavePeriodSec != null && <div className="mt-1 text-sm text-slate-300">{maxSeas.wavePeriodSec.toFixed(0)} s • {compass(maxSeas.waveDirectionDeg)}</div>}<div className="mt-2 text-[10px] font-bold text-slate-400">{occurrence(maxSeas) || "No wave sample in the next 24 hours."}</div><div className="mt-2 border-t border-slate-800 pt-2 text-[10px] font-bold text-slate-500">48h outlook: {maxSeas48?.waveHeightFt == null ? "--" : `${maxSeas48.waveHeightFt.toFixed(1)} ft`}</div></section>
           <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="flex items-center justify-between"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">MAX WIND · NEXT 24 HOURS</div><span className="text-[9px] font-black text-cyan-300">NOAA</span></div><div className="mt-2 text-4xl font-black text-cyan-300">{maxWind?.windKt == null ? "NO WIND DATA" : `${maxWind.windKt.toFixed(0)} kt`}</div>{maxWind?.windDirectionDeg != null && <div className="mt-1 text-sm text-slate-300">{compass(maxWind.windDirectionDeg)} • GUST {maxGust?.gustKt == null ? "--" : `${maxGust.gustKt.toFixed(0)} kt`}</div>}<div className="mt-2 text-[10px] font-bold text-slate-400">{occurrence(maxWind) || "No wind sample in the next 24 hours."}</div><div className="mt-2 border-t border-slate-800 pt-2 text-[10px] font-bold text-slate-500">48h outlook: {maxWind48?.windKt == null ? "--" : `${maxWind48.windKt.toFixed(0)} kt`}</div></section>
           {weather && <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="mb-2 flex items-center justify-between"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">DISPLAY</div><div className="text-[9px] text-slate-500">{weather.coveredSampleCount}/{weather.sampleCount} wind coverage</div></div><div className="flex flex-wrap gap-2"><label className="flex items-center gap-2 border border-slate-700 bg-[#050a0f] px-2 py-2 text-[10px] font-black"><input type="checkbox" checked={showWind} onChange={(e) => setShowWind(e.target.checked)} /> WIND</label><label className="flex items-center gap-2 border border-slate-700 bg-[#050a0f] px-2 py-2 text-[10px] font-black"><input type="checkbox" checked={showSeas} onChange={(e) => setShowSeas(e.target.checked)} /> SEAS</label></div></section>}
