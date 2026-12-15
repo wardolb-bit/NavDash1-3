@@ -351,6 +351,9 @@ export default function NavDashConsole() {
               <button onClick={toggleFullscreen} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{isFullscreen ? "EXIT FULLSCREEN" : "FULLSCREEN"}</button>
               <button onClick={() => { window.location.href = "/storm-map"; }} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>STORM MAP</button>
               <button onClick={toggleTheme} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{day ? "NIGHT MODE" : "DAY MODE"}</button>
+              <form action="/api/session" method="post">
+                <button type="submit" name="action" value="logout" className={`h-[30px] border px-3 text-[10px] font-black ${control}`}>SIGN OUT</button>
+              </form>
             </div>
           </div>
         </header>
