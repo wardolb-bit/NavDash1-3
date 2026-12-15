@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  geodesicInitialBearingDeg,
   normalizeRouteWaypoints,
   parseRtzRouteXml,
   pointAtRouteDistanceNm,
   routeDistanceNm,
   routeGeometryPoints,
+  routeLegDistanceNm,
   routeSliceBetweenDistances as canonicalRouteSliceBetweenDistances,
   type LegGeometry,
 } from "../../lib/routeNavigation";
@@ -158,13 +160,14 @@ function parseRtz(text: string): Waypoint[] {
   }));
 }
 
-function formatWhen(date: Date) {
+function formatWhen(date: Date, showOffset = false) {
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
+    timeZoneName: showOffset ? "shortOffset" : undefined,
   }).format(date);
 }
 
@@ -197,13 +200,50 @@ function seaColor(wave: number | null | undefined) {
   return "#22c55e";
 }
 
-function maxBy(points: ForecastPoint[], key: "waveHeightFt" | "windKt" | "gustKt") {
-  return points.reduce<ForecastPoint | null>((best, p) => {
+function maxBy<T extends ForecastPoint>(points: T[], key: "waveHeightFt" | "windKt" | "gustKt") {
+  return points.reduce<T | null>((best, p) => {
     const value = p[key];
     if (value === null || !Number.isFinite(value)) return best;
     if (!best || best[key] === null || (value as number) > (best[key] as number)) return p;
     return best;
   }, null);
+}
+
+function forecastRange(points: EncounterPoint[], key: "windKt" | "waveHeightFt", digits: number, unit: string) {
+  const values = points.map((point) => point[key]).filter((value): value is number => value !== null && Number.isFinite(value));
+  if (!values.length) return "Unavailable";
+  const low = Math.min(...values).toFixed(digits);
+  const high = Math.max(...values).toFixed(digits);
+  return low === high ? `${high} ${unit}` : `${low}–${high} ${unit}`;
+}
+
+function nearestWaypoint(route: Waypoint[], distanceNm: number) {
+  let waypoint = route[0];
+  let closestNm = distanceNm;
+  let cumulativeNm = 0;
+  for (let index = 1; index < route.length; index += 1) {
+    cumulativeNm += routeLegDistanceNm(route[index - 1], route[index]);
+    const offsetNm = Math.abs(cumulativeNm - distanceNm);
+    if (offsetNm < closestNm) {
+      waypoint = route[index];
+      closestNm = offsetNm;
+    }
+  }
+  return waypoint?.name;
+}
+
+function waveRelativeToTrack(point: EncounterPoint, route: Waypoint[], totalNm: number) {
+  const direction = point.waveDirectionDeg;
+  if (direction == null || !Number.isFinite(direction) || totalNm <= 0) return null;
+  const distance = Math.min(totalNm, Math.max(0, point.distanceNm));
+  const startNm = distance < totalNm ? distance : Math.max(0, totalNm - 0.1);
+  const start = pointAtDistance(route, startNm);
+  const end = pointAtDistance(route, Math.min(totalNm, startNm + 0.1));
+  if (!start || !end) return null;
+  const course = geodesicInitialBearingDeg(start, end);
+  const relative = (direction - course + 360) % 360;
+  const sectors = ["ahead", "starboard bow", "starboard beam", "starboard quarter", "astern", "port quarter", "port beam", "port bow"];
+  return sectors[Math.round(relative / 45) % sectors.length];
 }
 
 function mergeWave(base: WeatherResponse, wave: WaveResponse | null): WeatherResponse {
@@ -673,10 +713,16 @@ export default function RouteWeatherLabPage() {
   const activeTimelineIndex = timelineIndex !== null && timelineIndex >= 0 && timelineIndex < encounter.length ? timelineIndex : null;
   const selectedTimelinePoint = activeTimelineIndex === null ? null : encounter[activeTimelineIndex];
 
-  function locateTimelineEncounter() {
-    if (!selectedTimelinePoint || !mapRef.current) return;
-    const position = pointAtDistance(route, selectedTimelinePoint.distanceNm, mapRef.current.getCenter().lng);
+  function locateTimelineEncounter(point: EncounterPoint | null) {
+    if (!point || !mapRef.current) return;
+    const position = pointAtDistance(route, point.distanceNm, mapRef.current.getCenter().lng);
     if (position) mapRef.current.panTo([position.lat, position.lon], { animate: true });
+  }
+
+  function selectPassagePeak(point: EncounterPoint) {
+    setMode("encounter");
+    setTimelineIndex(encounter.indexOf(point));
+    locateTimelineEncounter(point);
   }
 
   const next24Encounter = useMemo(
@@ -687,11 +733,25 @@ export default function RouteWeatherLabPage() {
     () => encounter.filter((point) => !point.beyondHorizon && point.eta.getTime() >= outlookReferenceMs && point.eta.getTime() <= outlookReferenceMs + 48 * 3600000),
     [encounter, outlookReferenceMs],
   );
-  const maxSeas = useMemo(() => maxBy(next24Encounter, "waveHeightFt") as EncounterPoint | null, [next24Encounter]);
-  const maxWind = useMemo(() => maxBy(next24Encounter, "windKt") as EncounterPoint | null, [next24Encounter]);
-  const maxGust = useMemo(() => maxBy(next24Encounter, "gustKt") as EncounterPoint | null, [next24Encounter]);
-  const maxSeas48 = useMemo(() => maxBy(next48Encounter, "waveHeightFt") as EncounterPoint | null, [next48Encounter]);
-  const maxWind48 = useMemo(() => maxBy(next48Encounter, "windKt") as EncounterPoint | null, [next48Encounter]);
+  const maxSeas = useMemo(() => maxBy(next24Encounter, "waveHeightFt"), [next24Encounter]);
+  const maxWind = useMemo(() => maxBy(next24Encounter, "windKt"), [next24Encounter]);
+  const maxGust = useMemo(() => maxBy(next24Encounter, "gustKt"), [next24Encounter]);
+  const maxSeas48 = useMemo(() => maxBy(next48Encounter, "waveHeightFt"), [next48Encounter]);
+  const maxWind48 = useMemo(() => maxBy(next48Encounter, "windKt"), [next48Encounter]);
+  const earliestForecastMs = useMemo(
+    () => Math.min(...(weather?.frames ?? []).map((frame) => Date.parse(frame.validAt)).filter(Number.isFinite)),
+    [weather],
+  );
+  const upcomingPassage = encounter.filter((point) => point.eta.getTime() >= outlookReferenceMs);
+  const forecastPassage = upcomingPassage.filter((point) => !point.beyondHorizon && point.eta.getTime() >= earliestForecastMs);
+  const passageNext24 = next24Encounter.filter((point) => point.eta.getTime() >= earliestForecastMs);
+  const passageSeas = maxBy(forecastPassage, "waveHeightFt");
+  const passageWind = maxBy(forecastPassage, "windKt");
+  const passageGust24 = maxBy(passageNext24, "gustKt");
+  const waveAspect = passageSeas && waveRelativeToTrack(passageSeas, route, totalNm);
+  const coverageGap = upcomingPassage.some((point) => point.eta.getTime() < earliestForecastMs);
+  const missingSamples = forecastPassage.some((point) => point.windKt == null || point.waveHeightFt == null);
+  const beyondHorizon = routeWxCoverage.latestValid && routeWxCoverage.coveredHours < routeWxCoverage.voyageHours;
   const selectedFrame = weather?.frames?.[frameIndex];
 
   const expectedVesselNm = useMemo(() => {
@@ -894,6 +954,16 @@ export default function RouteWeatherLabPage() {
   async function analyze() { await analyzeWaypoints(route); }
   function occurrence(point: EncounterPoint | null) { if (!point) return null; return `Occurs ${point.distanceNm.toFixed(0)} NM along route • ETA ${formatWhen(point.eta)}`; }
 
+  function passageOccurrence(point: EncounterPoint) {
+    const waypoint = nearestWaypoint(route, point.distanceNm);
+    return (
+      <span className="mt-1 block text-xs text-slate-400">
+        {formatWhen(point.eta, true)} · {point.distanceNm.toFixed(0)} NM from start
+        {waypoint && <span className="block">Nearest waypoint: {waypoint}</span>}
+      </span>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#04080c] p-2 text-slate-100">
       <style>{`
@@ -924,7 +994,46 @@ export default function RouteWeatherLabPage() {
       <div className="mb-2 grid gap-2 xl:grid-cols-[minmax(0,1fr)_380px]">
         <section className="border border-slate-700/50 bg-[#071019] p-2">
           <div className="mb-2 flex flex-wrap items-center gap-2"><label className="cursor-pointer border border-cyan-400/40 bg-[#08131b] px-3 py-2 text-[10px] font-black text-cyan-200">LOAD RTZ<input type="file" accept=".rtz,.xml,text/xml" className="hidden" onChange={(e) => e.target.files?.[0] && loadRouteFile(e.target.files[0])} /></label><button type="button" onClick={() => loadCurrentRoute(false)} disabled={loadingCurrentRoute} className="border border-cyan-400/40 bg-[#08131b] px-3 py-2 text-[10px] font-black text-cyan-200 disabled:opacity-40">{loadingCurrentRoute ? "LOADING CURRENT ROUTE…" : "LOAD CURRENT ROUTE"}</button><button type="button" disabled={route.length < 2} onClick={analyze} className="border border-emerald-400/40 bg-[#08130f] px-3 py-2 text-[10px] font-black text-emerald-200 disabled:opacity-40">ANALYZE ROUTE</button><button type="button" onClick={() => setMode("encounter")} className={`border px-3 py-2 text-[10px] font-black ${mode === "encounter" ? "border-[#c9a227] bg-[#17130a] text-[#f1d56b]" : "border-slate-700 text-slate-400"}`}>ROUTE ENCOUNTER</button><button type="button" disabled={!weather} onClick={() => setMode("time")} className={`border px-3 py-2 text-[10px] font-black disabled:opacity-40 ${mode === "time" ? "border-[#c9a227] bg-[#17130a] text-[#f1d56b]" : "border-slate-700 text-slate-400"}`}>WEATHER TIME</button></div>
-          {weather && <div className="mb-2 grid grid-cols-2 gap-2 lg:grid-cols-5"><div className="border border-slate-800 bg-[#050a0f] px-3 py-2"><div className="text-[8px] font-black tracking-widest text-slate-500">MODE</div><div className="mt-1 text-xs font-black text-cyan-200">{mode === "encounter" ? "ROUTE ENCOUNTER" : "WEATHER TIME"}</div></div><div className="border border-slate-800 bg-[#050a0f] px-3 py-2"><div className="text-[8px] font-black tracking-widest text-slate-500">MAX SEAS · 24H</div><div className="mt-1 text-lg font-black text-[#f1d56b]">{maxSeas?.waveHeightFt == null ? "--" : `${maxSeas.waveHeightFt.toFixed(1)} ft`}</div><div className="mt-1 text-[8px] font-bold text-slate-500">48h {maxSeas48?.waveHeightFt == null ? "--" : `${maxSeas48.waveHeightFt.toFixed(1)} ft`}</div></div><div className="border border-slate-800 bg-[#050a0f] px-3 py-2"><div className="text-[8px] font-black tracking-widest text-slate-500">MAX WIND · 24H</div><div className="mt-1 text-lg font-black text-cyan-300">{maxWind?.windKt == null ? "--" : `${compass(maxWind.windDirectionDeg)} ${maxWind.windKt.toFixed(0)} kt`}</div><div className="mt-1 text-[8px] font-bold text-slate-500">48h {maxWind48?.windKt == null ? "--" : `${maxWind48.windKt.toFixed(0)} kt`}</div></div><div className="border border-slate-800 bg-[#050a0f] px-3 py-2"><div className="text-[8px] font-black tracking-widest text-slate-500">{mode === "time" ? "FORECAST VALID" : "ROUTE LENGTH"}</div><div className="mt-1 text-xs font-black text-slate-200">{mode === "time" && selectedFrame ? formatWhen(new Date(selectedFrame.validAt)) : `${totalNm.toFixed(0)} NM`}</div></div><div className="border border-slate-800 bg-[#050a0f] px-3 py-2"><div className="text-[8px] font-black tracking-widest text-slate-500">ROUTE WX COVERAGE</div><div className="mt-1 text-xs font-black text-emerald-200">{formatHours(routeWxCoverage.coveredHours)} of {formatHours(routeWxCoverage.voyageHours)}</div><div className="mt-1 text-[9px] font-bold text-slate-500">{routeWxCoverage.percent.toFixed(0)}% of {liveRouteAnchor ? "remaining voyage" : "voyage"}</div></div></div>}
+          {weather && <section aria-labelledby="passage-weather-title" className="mb-2 border border-slate-800 bg-[#050a0f] p-3">
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h2 id="passage-weather-title" className="text-sm font-black text-slate-100">Passage at a Glance</h2>
+              <span className="text-xs text-slate-400">
+                {mode === "time" && selectedFrame ? `Chart valid ${formatWhen(new Date(selectedFrame.validAt), true)}` : `${totalNm.toFixed(0)} NM route`}
+              </span>
+            </div>
+            <div className="grid gap-2 md:grid-cols-3">
+              <div className="border border-slate-800 bg-[#08131b] px-3 py-2">
+                <h3 className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{planningAhead ? "First 24 hours after departure" : "Next 24 hours"}</h3>
+                <div className="mt-1 text-sm font-bold text-cyan-200">Wind {forecastRange(passageNext24, "windKt", 0, "kt")}</div>
+                <div className="text-sm font-bold text-slate-200">Seas {forecastRange(passageNext24, "waveHeightFt", 1, "ft")}</div>
+                {passageGust24?.gustKt != null && <div className="mt-1 text-xs text-slate-400">Gusts to {passageGust24.gustKt.toFixed(0)} kt</div>}
+              </div>
+              <button type="button" disabled={!passageSeas} onClick={() => passageSeas && selectPassagePeak(passageSeas)} className="border border-slate-800 bg-[#08131b] px-3 py-2 text-left enabled:hover:border-cyan-400/60">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Highest seas on passage</span>
+                <span className="mt-1 block text-sm font-black text-slate-100">
+                  {passageSeas?.waveHeightFt == null ? "Unavailable" : `${passageSeas.waveHeightFt.toFixed(1)} ft${passageSeas.wavePeriodSec == null ? "" : ` · ${passageSeas.wavePeriodSec.toFixed(0)} s`}`}
+                </span>
+                {waveAspect && <span className="block text-xs text-slate-300">Waves from {waveAspect} relative to track</span>}
+                {passageSeas && passageOccurrence(passageSeas)}
+              </button>
+              <button type="button" disabled={!passageWind} onClick={() => passageWind && selectPassagePeak(passageWind)} className="border border-slate-800 bg-[#08131b] px-3 py-2 text-left enabled:hover:border-cyan-400/60">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Strongest sustained wind on passage</span>
+                <span className="mt-1 block text-sm font-black text-cyan-200">
+                  {passageWind?.windKt == null ? "Unavailable" : `${passageWind.windDirectionDeg == null ? "" : `${compass(passageWind.windDirectionDeg)} `}${passageWind.windKt.toFixed(0)} kt`}
+                </span>
+                {passageWind?.gustKt != null && <span className="block text-xs text-slate-300">Gusts to {passageWind.gustKt.toFixed(0)} kt at this point</span>}
+                {passageWind && passageOccurrence(passageWind)}
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+              {routeWxCoverage.voyageHours > 0 && <span>Forecast horizon covers {formatHours(routeWxCoverage.coveredHours)} of {formatHours(routeWxCoverage.voyageHours)} {liveRouteAnchor ? "remaining" : "planned"}</span>}
+              {beyondHorizon && <span className="font-bold text-slate-200">Part of the passage extends beyond the forecast horizon.</span>}
+              {coverageGap && <span>Some passage ETAs precede the first available forecast.</span>}
+              {missingSamples && <span>Wind or seas are missing at some forecast points.</span>}
+              {routeWxCoverage.latestValid && <span>Forecast ends {formatWhen(routeWxCoverage.latestValid, true)}</span>}
+              {(passageSeas || passageWind) && <span>Select a peak to locate it on the chart.</span>}
+            </div>
+          </section>}
           <div className="relative overflow-hidden border border-slate-800"><div id="route-weather-lab-map" ref={mapEl} style={{ width: "100%", height: "58vh", minHeight: 480, background: "#0a141d" }} />{weather && <div className="pointer-events-none absolute bottom-2 left-2 border border-slate-700/70 bg-[#050a0f]/90 px-2 py-1 text-[9px] font-bold text-slate-300">Sea-state ribbon follows loaded route • arrows = wind flow • tap for details</div>}</div>
 
           {weather && encounter.length > 0 && <section className="mt-2 border border-slate-800 bg-[#050a0f] p-3">
@@ -970,7 +1079,7 @@ export default function RouteWeatherLabPage() {
               <span>WIND WAVES {selectedTimelinePoint.windWaveHeightFt == null ? "--" : `${selectedTimelinePoint.windWaveHeightFt.toFixed(1)} ft`} · {selectedTimelinePoint.windWaveDirectionDeg == null ? "--" : compass(selectedTimelinePoint.windWaveDirectionDeg)} · {selectedTimelinePoint.windWavePeriodSec == null ? "--" : `${selectedTimelinePoint.windWavePeriodSec.toFixed(0)} s`}</span>
               <span>SWELL 1 {selectedTimelinePoint.swellHeightFt == null ? "--" : `${selectedTimelinePoint.swellHeightFt.toFixed(1)} ft`} · {selectedTimelinePoint.swellDirectionDeg == null ? "--" : compass(selectedTimelinePoint.swellDirectionDeg)} · {selectedTimelinePoint.swellPeriodSec == null ? "--" : `${selectedTimelinePoint.swellPeriodSec.toFixed(0)} s`}</span>
               <span>VALID {formatWhen(selectedTimelinePoint.validAt)}</span>
-              <button type="button" onClick={locateTimelineEncounter} className="ml-auto border border-cyan-400/50 bg-[#08131b] px-3 py-1 text-[10px] font-black text-cyan-200 hover:border-cyan-300">LOCATE ON CHART</button>
+              <button type="button" onClick={() => locateTimelineEncounter(selectedTimelinePoint)} className="ml-auto border border-cyan-400/50 bg-[#08131b] px-3 py-1 text-[10px] font-black text-cyan-200 hover:border-cyan-300">LOCATE ON CHART</button>
             </div>}
           </section>}
           {weather && mode === "time" && <div className="mt-2 border border-slate-800 bg-[#050a0f] p-3"><div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black"><span className="text-slate-400">WEATHER TIME</span><span className="text-cyan-300">{selectedFrame ? formatWhen(new Date(selectedFrame.validAt)) : "--"}</span></div><input className="w-full accent-amber-400" type="range" min={0} max={Math.max(0, weather.frames.length - 1)} value={frameIndex} onChange={(e) => setFrameIndex(Number(e.target.value))} /><div className="mt-2 flex justify-between text-[9px] text-slate-500"><span>EARLIEST</span><span>{liveRouteAnchor ? `AIS ANCHORED • ${liveRouteAnchor.distanceNm.toFixed(0)} NM ALONG ROUTE` : "GHOST VESSEL USES DEPARTURE + SPEED"}</span><span>LATEST</span></div></div>}
