@@ -2,6 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 
 export const privateHeaders = { "Cache-Control": "private, no-store" };
 
+export function accountLanding(role: "bridge" | "ecr", host: string | null) {
+  if (role === "ecr") return "/phone";
+  return host?.split(":")[0].toLowerCase() === "wx.wardlab.dev" ? "/" : "/bridge";
+}
+
 export function sameOrigin(request: NextRequest) {
   const origin = request.headers.get("origin");
   if (!origin) return false;

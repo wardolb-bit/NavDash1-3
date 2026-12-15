@@ -1,7 +1,7 @@
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
-import { privateHeaders as headers, sameOrigin, signInRedirect } from "../../../lib/navdashRequest";
+import { accountLanding, privateHeaders as headers, sameOrigin, signInRedirect } from "../../../lib/navdashRequest";
 import {
   issueSession,
   passwordHash,
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
   const provided = await deriveKey(password, Buffer.from(salt, "hex"), expected.length) as Buffer;
   if (!timingSafeEqual(expected, provided)) return signInRedirect(request, "/login?error=credentials");
 
-  const response = signInRedirect(request, role === "ecr" ? "/phone" : "/");
+  const response = signInRedirect(request, accountLanding(role, request.headers.get("host")));
   response.cookies.set(SESSION_COOKIE, await issueSession(role), { ...cookieOptions, maxAge: SESSION_MAX_AGE });
   return response;
 }

@@ -1,4 +1,5 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { accountLanding } from "../../lib/navdashRequest";
 import { SESSION_COOKIE, sessionRole } from "../../lib/navdashSession";
 
 export const metadata = { title: "Sign in | NavDash" };
@@ -16,7 +17,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {role ? (
           <div className="grid gap-4">
             <p>Signed in as {role === "bridge" ? "Bridge" : "ECR"}.</p>
-            <a className="text-amber-300 underline" href={role === "ecr" ? "/phone" : "/"}>Continue to NavDash</a>
+            <a className="text-amber-300 underline" href={accountLanding(role, (await headers()).get("host"))}>Continue to NavDash</a>
             <form action="/api/session" method="post">
               <button className={buttonClass} type="submit" name="action" value="logout">Sign out</button>
             </form>
