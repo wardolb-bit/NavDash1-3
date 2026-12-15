@@ -1070,7 +1070,7 @@ export default function RouteWeatherLabPage() {
               })}
             </div> : <div className="text-xs text-slate-400">No forecast samples within this time window.</div>}
             {selectedTimelinePoint && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-800 pt-2 text-[10px] text-slate-200">
-              <span className="font-bold text-amber-200">SELECTED • ${selectedTimelinePoint.distanceNm.toFixed(0)} NM</span>
+              <span className="font-bold text-amber-200">SELECTED • {selectedTimelinePoint.distanceNm.toFixed(0)} NM</span>
               <span>ETA {formatWhen(selectedTimelinePoint.eta)}</span>
               <span>WIND {selectedTimelinePoint.windKt == null ? "--" : `${compass(selectedTimelinePoint.windDirectionDeg)} ${selectedTimelinePoint.windKt.toFixed(0)} kt`}</span>
               <span>GUST {selectedTimelinePoint.gustKt == null ? "--" : `${selectedTimelinePoint.gustKt.toFixed(0)} kt`}</span>
