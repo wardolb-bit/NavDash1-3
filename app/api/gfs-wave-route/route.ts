@@ -1,3 +1,4 @@
+import { POST as loadRouteWeather } from "../noaa-route-weather/route";
 import { NextResponse } from "next/server";
 import {
   decodeFieldValues,
@@ -299,14 +300,13 @@ export async function POST(request: Request) {
 
     const [run, noaaResponse] = await Promise.all([
       modelRunFor(validTimes),
-      fetch(`${new URL(request.url).origin}/api/noaa-route-weather`, {
+      loadRouteWeather(new Request(new URL("/api/noaa-route-weather", request.url), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           waypoints: points.map((point, index) => ({ lat: point.lat, lon: point.lon, name: `Route sample ${index + 1}` })),
         }),
-        cache: "no-store",
-      }),
+      })),
     ]);
 
     let noaaFrames: NoaaFrame[] = [];

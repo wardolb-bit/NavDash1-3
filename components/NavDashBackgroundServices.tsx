@@ -8,6 +8,6 @@ import { NavDashMainLinkGuard } from './NavDashMainLinkGuard';
 
 export function NavDashBackgroundServices() {
   const path = usePathname();
-  if (path === '/network' || path.startsWith('/network/')) return null;
+  if (path === '/login' || path === '/phone' || path === '/network' || path.startsWith('/network/')) return null;
   return <><SharedAisConnection /><SharedRouteSync /><SharedAmiForecastSync /><NavDashMainLinkGuard /></>;
 }

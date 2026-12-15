@@ -1,26 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { NAVDASH_DATA_API, navDashDataHeaders } from "../../../lib/navdashDataApi";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SUPABASE_URL = "https://uujlsvgromzapubtinfg.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_f9vBEVE5oMGl1GeLTVUFVg_7a48xwEe";
-const TABLE_URL = `${SUPABASE_URL}/rest/v1/navdash_route_state`;
-
-function headers(extra: Record<string, string> = {}) {
-  return {
-    apikey: SUPABASE_PUBLISHABLE_KEY,
-    Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-    "Content-Type": "application/json",
-    ...extra,
-  };
-}
+const TABLE_URL = `${NAVDASH_DATA_API}/navdash_route_state`;
 
 export async function GET() {
   try {
     const response = await fetch(
       `${TABLE_URL}?id=eq.current&select=weather_departure,weather_speed_kt&limit=1`,
-      { headers: headers(), cache: "no-store" },
+      { headers: navDashDataHeaders(), cache: "no-store" },
     );
     if (!response.ok) throw new Error(`Supabase read failed: ${response.status} ${await response.text()}`);
     const rows = await response.json();
@@ -48,7 +38,7 @@ export async function POST(request: NextRequest) {
 
     const response = await fetch(`${TABLE_URL}?id=eq.current`, {
       method: "PATCH",
-      headers: headers({ Prefer: "return=minimal" }),
+      headers: navDashDataHeaders({ Prefer: "return=minimal" }),
       body: JSON.stringify({
         weather_departure: departure.toISOString(),
         weather_speed_kt: speedKt,

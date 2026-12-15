@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { NAVDASH_DATA_API, navDashDataHeaders } from "../../../lib/navdashDataApi";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SUPABASE_URL = "https://uujlsvgromzapubtinfg.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_f9vBEVE5oMGl1GeLTVUFVg_7a48xwEe";
-const TABLE_URL = `${SUPABASE_URL}/rest/v1/navdash_position_history`;
+const TABLE_URL = `${NAVDASH_DATA_API}/navdash_position_history`;
 const MAX_AGE_MS = 30 * 60 * 60 * 1000;
 
 type PositionHistoryEntry = {
@@ -18,15 +17,6 @@ type PositionHistoryEntry = {
   receivedAt?: string;
 };
 
-function headers(extra: Record<string, string> = {}) {
-  return {
-    apikey: SUPABASE_PUBLISHABLE_KEY,
-    Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-    "Content-Type": "application/json",
-    ...extra,
-  };
-}
-
 function finiteOrNull(value: unknown) {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : null;
@@ -37,7 +27,7 @@ export async function GET() {
     const cutoff = new Date(Date.now() - MAX_AGE_MS).toISOString();
     const response = await fetch(
       `${TABLE_URL}?hour_bucket=gte.${encodeURIComponent(cutoff)}&select=hour_bucket,lat,lon,sog,cog,heading,received_at&order=hour_bucket.asc`,
-      { headers: headers(), cache: "no-store" },
+      { headers: navDashDataHeaders(), cache: "no-store" },
     );
 
     if (!response.ok) throw new Error(`Supabase read failed: ${response.status} ${await response.text()}`);
@@ -83,7 +73,7 @@ export async function POST(request: NextRequest) {
 
     const response = await fetch(`${TABLE_URL}?on_conflict=hour_bucket`, {
       method: "POST",
-      headers: headers({ Prefer: "resolution=ignore-duplicates,return=minimal" }),
+      headers: navDashDataHeaders({ Prefer: "resolution=ignore-duplicates,return=minimal" }),
       body: JSON.stringify({
         hour_bucket: hourBucket,
         lat,

@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { NAVDASH_DATA_API, navDashDataHeaders } from "../../../lib/navdashDataApi";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SUPABASE_URL = "https://uujlsvgromzapubtinfg.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_f9vBEVE5oMGl1GeLTVUFVg_7a48xwEe";
-const TABLE_URL = `${SUPABASE_URL}/rest/v1/navdash_route_state`;
+const TABLE_URL = `${NAVDASH_DATA_API}/navdash_route_state`;
 
 type Waypoint = {
   id: string;
@@ -22,15 +21,6 @@ type RouteState = {
   activeWaypointIndex: number;
   savedAt: string;
 };
-
-function headers(extra: Record<string, string> = {}) {
-  return {
-    apikey: SUPABASE_PUBLISHABLE_KEY,
-    Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-    "Content-Type": "application/json",
-    ...extra,
-  };
-}
 
 function normalizeRoutePayload(payload: any): RouteState | null {
   const rawWaypoints = Array.isArray(payload?.waypoints) ? payload.waypoints : [];
@@ -83,7 +73,7 @@ export async function GET() {
   try {
     const response = await fetch(
       `${TABLE_URL}?id=eq.current&select=route_name,waypoints,active_waypoint_index,saved_at&limit=1`,
-      { headers: headers(), cache: "no-store" },
+      { headers: navDashDataHeaders(), cache: "no-store" },
     );
 
     if (!response.ok) {
@@ -123,7 +113,7 @@ export async function POST(request: NextRequest) {
 
     const response = await fetch(TABLE_URL, {
       method: "POST",
-      headers: headers({ Prefer: "resolution=merge-duplicates,return=minimal" }),
+      headers: navDashDataHeaders({ Prefer: "resolution=merge-duplicates,return=minimal" }),
       body: JSON.stringify({
         id: "current",
         route_name: normalized.routeName,
@@ -155,7 +145,7 @@ export async function DELETE() {
   try {
     const response = await fetch(`${TABLE_URL}?id=eq.current`, {
       method: "DELETE",
-      headers: headers({ Prefer: "return=minimal" }),
+      headers: navDashDataHeaders({ Prefer: "return=minimal" }),
       cache: "no-store",
     });
 

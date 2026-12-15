@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { POST as loadRouteWeather } from "../noaa-route-weather/route";
+import { POST as loadRouteWaves } from "../gfs-wave-route/route";
 import { geodesicDistanceNm, normalizeRouteWaypoints, type RouteWaypoint } from "../../../lib/routeNavigation";
 
 type Waypoint = RouteWaypoint;
@@ -18,8 +20,6 @@ type ForecastPoint = {
 type Frame = { validAt: string; points: ForecastPoint[] };
 type WeatherResponse = { frames?: Frame[]; product?: string; provider?: string };
 type WaveResponse = { frames?: Array<{ validAt: string; points: ForecastPoint[] }> };
-
-const WX_ORIGIN = "https://wx.wardlab.dev";
 
 function compass(deg: number | null | undefined) {
   if (deg === null || deg === undefined || !Number.isFinite(deg)) return "--";
@@ -115,12 +115,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Ownship position unavailable" }, { status: 400 });
     }
 
-    const windResponse = await fetch(`${WX_ORIGIN}/api/noaa-route-weather`, {
+    const windResponse = await loadRouteWeather(new Request(new URL("/api/noaa-route-weather", request.url), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      cache: "no-store",
       body: JSON.stringify({ waypoints: route }),
-    });
+    }));
     if (!windResponse.ok) return NextResponse.json({ error: "Route weather unavailable" }, { status: 502 });
 
     const windJson = (await windResponse.json()) as WeatherResponse;
@@ -130,15 +129,14 @@ export async function POST(request: NextRequest) {
 
     if (basePoints.length && validTimes.length) {
       try {
-        const waveResponse = await fetch(`${WX_ORIGIN}/api/gfs-wave-route`, {
+        const waveResponse = await loadRouteWaves(new Request(new URL("/api/gfs-wave-route", request.url), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          cache: "no-store",
           body: JSON.stringify({
             points: basePoints.map((point) => ({ lat: point.lat, lon: point.lon, distanceNm: point.distanceNm })),
             validTimes,
           }),
-        });
+        }));
         if (waveResponse.ok) merged = mergeWave(windJson, (await waveResponse.json()) as WaveResponse);
       } catch {
         // Keep NOAA/NWS route weather if the wave overlay is unavailable.
