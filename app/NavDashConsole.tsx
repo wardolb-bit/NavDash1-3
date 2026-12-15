@@ -339,7 +339,12 @@ export default function NavDashConsole() {
             <span id="bc2-top-leg" className={`border px-2 py-1 ${control}`}>{legText === "--" ? "LEG --" : `LEG ${legText}`}</span>
             <span id="bc2-top-dtg" className={`border px-2 py-1 ${control}`}>{dtg === null ? "DTG --" : `DTG ${dtg.toFixed(0)} NM`}</span>
           </div>
-          <div className="bc2-clock text-right text-[9px] font-black tracking-[.16em] text-wardGold">NAVIGATION</div>
+          <div className="bc2-clock flex items-center justify-end gap-3 text-right text-[9px] font-black tracking-[.16em] text-wardGold">
+            <span>NAVIGATION</span>
+            <form action="/api/session" method="post">
+              <button type="submit" name="action" value="logout" className={`h-[30px] border px-3 text-[10px] font-black ${control}`}>SIGN OUT</button>
+            </form>
+          </div>
         </div>
 
         <header className={`mt-[5px] border p-1.5 ${panel}`}>
@@ -351,9 +356,6 @@ export default function NavDashConsole() {
               <button onClick={toggleFullscreen} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{isFullscreen ? "EXIT FULLSCREEN" : "FULLSCREEN"}</button>
               <button onClick={() => { window.location.href = "/storm-map"; }} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>STORM MAP</button>
               <button onClick={toggleTheme} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{day ? "NIGHT MODE" : "DAY MODE"}</button>
-              <form action="/api/session" method="post">
-                <button type="submit" name="action" value="logout" className={`h-[30px] border px-3 text-[10px] font-black ${control}`}>SIGN OUT</button>
-              </form>
             </div>
           </div>
         </header>
