@@ -222,7 +222,7 @@ export default function MobileBridgePage() {
       <nav className="navdash-mobile-bottom" aria-label="Mobile NavDash navigation">
         <Link href="/mobile">NAV</Link>
         <Link href="/wx">WX</Link>
-        <Link href="/msi">MSI</Link>
+        <Link href="/msi">GMDSS</Link>
         <button type="button" onClick={requestDesktopBridgeView}>FULL VIEW</button>
       </nav>
     </div>
