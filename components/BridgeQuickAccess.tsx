@@ -62,7 +62,7 @@ export function BridgeQuickAccess() {
       <Link href="/tides" className={buttonClass}>Tides</Link>
       <Link href="/position-report" className={buttonClass}>Position Report</Link>
       <Link href="/nav-brief" className={buttonClass}>Nav Brief</Link>
-      <Link href="/msi" className={buttonClass}>MSI</Link>
+      <Link href="/msi" className={buttonClass}>GMDSS</Link>
       <Link href="/tools" className={buttonClass}>Tools</Link>
     </>,
     target,
