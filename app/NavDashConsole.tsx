@@ -14,6 +14,7 @@ import {
 
 const ROUTE_STORAGE_KEY = "navconsole-saved-route";
 const FULLSCREEN_PREF_KEY = "navconsole-fullscreen";
+const WAYPOINT_ETA_FIX_MAX_AGE_MS = 45_000;
 
 type Waypoint = RouteWaypoint & { id: string; name: string };
 type OwnShip = { lat: number; lon: number; sog: number; cog: number; heading: number | null; lastSeen: number };
@@ -150,12 +151,12 @@ function destinationZone(position: Waypoint) {
   return null;
 }
 
-function etaText(hours: number | null, destination: Waypoint | undefined) {
-  if (hours === null || !destination || !Number.isFinite(hours)) return "--";
-  const date = new Date(Date.now() + hours * 3600000);
-  const zone = destinationZone(destination);
+function etaText(hours: number | null, waypoint: Waypoint | undefined, from = Date.now()) {
+  if (hours === null || !waypoint || !Number.isFinite(hours)) return "--";
+  const date = new Date(from + hours * 3600000);
+  const zone = destinationZone(waypoint);
   if (zone) return `${new Intl.DateTimeFormat("en-US", { timeZone: zone.timeZone, month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(date)} ${zone.label}`;
-  const offset = Math.max(-12, Math.min(14, Math.round(destination.lon / 15)));
+  const offset = Math.max(-12, Math.min(14, Math.round(waypoint.lon / 15)));
   const local = new Date(date.getTime() + offset * 3600000);
   const sign = offset >= 0 ? "+" : "";
   return `${local.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })} UTC${sign}${offset}`;
@@ -181,6 +182,17 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [vectorOn, setVectorOn] = useState(true);
   const [aisOn, setAisOn] = useState(true);
+  const [waypointEtaFixExpired, setWaypointEtaFixExpired] = useState(false);
+  const ownShipLastSeen = ownShip?.lastSeen;
+
+  useEffect(() => {
+    if (!bridgeLayout || ownShipLastSeen === undefined) return;
+    const remaining = WAYPOINT_ETA_FIX_MAX_AGE_MS - (Date.now() - ownShipLastSeen);
+    setWaypointEtaFixExpired(remaining <= 0);
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setWaypointEtaFixExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [bridgeLayout, ownShipLastSeen]);
 
   useEffect(() => {
     const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -328,6 +340,10 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
 
   const xte = metrics ? `${metrics.xte.toFixed(2)} NM ${metrics.side}` : "--";
   const eta = etaText(etaHours, destination);
+  const nextWaypointEta = bridgeLayout && navigation && navigation.etaHours !== null
+    && ownShip && aisStatus === "GPS LIVE" && !waypointEtaFixExpired
+    ? etaText(navigation.nextDistance / ownShip.sog, navigation.next, ownShip.lastSeen)
+    : "--";
 
   return (
     <main className={day ? "min-h-screen bg-[#eef2f5] text-slate-900" : "min-h-screen bg-[#04080c] text-slate-100"}>
@@ -394,6 +410,9 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
                   <div className="bc2-next-waypoint">
                     <span className="bc2-readout-label">Next waypoint</span>
                     <strong>{next?.name || next?.id || "--"}</strong>
+                    <div id="bc2-next-eta" className="mt-1.5 text-sm font-semibold tabular-nums text-[color:var(--bc-watch-value)]">
+                      ETA {nextWaypointEta}
+                    </div>
                   </div>
                   <div>
                     <span className="bc2-readout-label">XTE</span>
