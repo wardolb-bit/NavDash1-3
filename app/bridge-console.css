@@ -233,3 +233,191 @@ main.min-h-screen[class*="circle_at_12"] select {
   background-color: #ffffff !important;
   border-color: rgba(15,23,42,.22) !important;
 }
+
+/* Bridge dashboard layout. */
+.bridge-watch-layout {
+  --bc-watch-border: #263a46;
+  --bc-watch-surface: #0b1721;
+  --bc-watch-label: #8a9da9;
+  --bc-watch-value: #9bbda4;
+  --bc-watch-waypoint: #d6bd66;
+  display: flex;
+  flex-direction: column;
+}
+
+.bridge-watch-layout.navdash-v12-day {
+  --bc-watch-border: #ccd9e2;
+  --bc-watch-surface: #edf4f7;
+  --bc-watch-label: #435a69;
+  --bc-watch-value: #153344;
+  --bc-watch-waypoint: #174f65;
+}
+
+.bridge-watch-layout #bc-v2-topbar {
+  height: auto;
+  min-height: 46px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  padding-block: 6px;
+}
+
+.bridge-watch-layout .bc2-center {
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.bridge-watch-layout #bc2-top-route {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.bridge-watch-layout > header > :first-child > :last-child {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  overflow: visible !important;
+}
+
+.bridge-watch-layout > header > :first-child > :last-child > :is(button, label, a.bc-header-nav) {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 36px !important;
+}
+
+.bridge-watch-layout > header button:disabled {
+  opacity: .5 !important;
+}
+
+.bridge-watch-layout :is(button, a):focus-visible,
+.bridge-watch-layout label:focus-within {
+  outline: 2px solid #568ca2;
+  outline-offset: 1px;
+}
+
+.bridge-watch-layout .bc2-workspace {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 330px);
+  gap: 8px;
+}
+
+.bridge-watch-layout .bc2-workspace aside,
+.bridge-watch-layout #bc-v2-instruments {
+  min-width: 0;
+  min-height: 0;
+}
+
+.bridge-watch-layout #v12-section-chart {
+  display: flex;
+  min-height: clamp(430px, 65dvh, 620px);
+}
+
+.bridge-watch-layout #v12-map {
+  flex: 1;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.bridge-watch-layout .bc2-watch-readouts {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  gap: 1px;
+  background: var(--bc-watch-border);
+  border-bottom: 1px solid var(--bc-watch-border);
+}
+
+.bridge-watch-layout .bc2-watch-readouts > div {
+  padding: 10px 12px;
+  background: var(--bc-watch-surface);
+}
+
+.bridge-watch-layout .bc2-next-waypoint {
+  grid-column: 1 / -1;
+}
+
+.bridge-watch-layout .bc2-readout-label {
+  display: block;
+  color: var(--bc-watch-label);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.bridge-watch-layout .bc2-watch-readouts strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--bc-watch-value);
+  font-size: 17px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bridge-watch-layout .bc2-next-waypoint strong {
+  color: var(--bc-watch-waypoint);
+  font-size: 23px;
+}
+
+.bridge-watch-layout .bc2-waypoint-eta-button {
+  min-height: 34px;
+  padding-inline: 10px;
+}
+
+.bridge-watch-layout #bc2-waypoint-etas {
+  position: absolute !important;
+  inset: 52px 14px auto auto !important;
+  max-height: min(60dvh, 540px) !important;
+}
+
+.bridge-watch-layout #bc-v2-instruments :is(.bc2-big-grid, .bc2-small-grid) {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+.bridge-watch-layout #bc-v2-instruments :is(.bc2-big-grid, .bc2-small-grid) > div {
+  padding: 10px 9px;
+  border-width: 0 1px 0 0;
+}
+
+.bridge-watch-layout #bc-v2-instruments :is(.bc2-big-grid, .bc2-small-grid) > div:last-child {
+  border-right-width: 0;
+}
+
+.bridge-watch-layout #bc-v2-instruments .bc2-big-grid strong {
+  font-size: 22px;
+  white-space: nowrap;
+}
+
+.bridge-watch-layout #bc-v2-instruments .bc2-small-grid strong {
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+@media (max-width: 780px) {
+  .bridge-watch-layout .bc2-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bridge-watch-layout #bc2-waypoint-etas {
+    max-width: calc(100% - 28px);
+  }
+}
+
+@media (max-width: 1050px) {
+  .bridge-watch-layout #bc-v2-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .bridge-watch-layout .bc2-center {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+}
+
+@media (pointer: coarse) {
+  .bridge-watch-layout > header > :first-child > :last-child > :is(button, label, a.bc-header-nav),
+  .bridge-watch-layout .bc2-waypoint-eta-button {
+    min-height: 44px;
+  }
+}

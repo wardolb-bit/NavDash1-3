@@ -14,7 +14,7 @@ export default function BridgePage() {
   return (
     <>
       <MobileBridgeRedirect />
-      <NavDashConsole />
+      <NavDashConsole bridgeLayout />
       <ArrivalPlannerBridgeButton />
       <MainMapAisTargets />
       <MainMapAisAtons />

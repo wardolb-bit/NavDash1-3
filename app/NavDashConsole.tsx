@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getAisWebSocketUrl } from "../lib/aisWebSocket";
 import { calculateNavigationSolution, logicalRouteLegIndex } from "../lib/navigationSolution";
@@ -168,7 +169,7 @@ function mapInstance() {
   return null;
 }
 
-export default function NavDashConsole() {
+export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?: boolean }) {
   const { nightMode, toggleTheme } = useBridgeTheme();
   const day = !nightMode;
   const routeSocketRef = useRef<WebSocket | null>(null);
@@ -325,9 +326,12 @@ export default function NavDashConsole() {
   const control = day ? "border-slate-300 bg-white text-slate-900" : "border-white/15 bg-[#071019] text-slate-100";
   const panel = day ? "border-slate-300 bg-white" : "border-white/15 bg-[#071019]";
 
+  const xte = metrics ? `${metrics.xte.toFixed(2)} NM ${metrics.side}` : "--";
+  const eta = etaText(etaHours, destination);
+
   return (
     <main className={day ? "min-h-screen bg-[#eef2f5] text-slate-900" : "min-h-screen bg-[#04080c] text-slate-100"}>
-      <div className={`navdash-current-console ${day ? "navdash-v12-day" : "navdash-v12-night"} min-h-screen p-[6px]`}>
+      <div className={`navdash-current-console ${bridgeLayout ? "bridge-watch-layout" : ""} ${day ? "navdash-v12-day" : "navdash-v12-night"} min-h-screen p-[6px]`}>
         <div id="bc-v2-topbar" className={`grid h-[46px] grid-cols-[260px_1fr_180px] items-center border px-3 ${day ? "border-amber-800/30 bg-white" : "border-wardGold/30 bg-[#071019]"}`}>
           <div className="bc2-brand flex items-center gap-2.5">
             <span className="bc2-logo grid h-7 w-7 place-items-center border border-wardGold text-[15px] font-black text-wardGold">N</span>
@@ -354,13 +358,17 @@ export default function NavDashConsole() {
               <label className="inline-flex h-[30px] min-w-[108px] cursor-pointer items-center justify-center border border-wardGold/60 bg-wardGold px-2 text-[10px] font-black text-black">LOAD RTZ<input type="file" accept=".rtz,.xml" onChange={loadRtz} className="hidden" /></label>
               <button onClick={clearRoute} disabled={!routeLoaded} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${routeLoaded ? "border-red-400/50 text-red-400" : "border-slate-400/20 text-slate-500"}`}>CLEAR ROUTE</button>
               <button onClick={toggleFullscreen} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{isFullscreen ? "EXIT FULLSCREEN" : "FULLSCREEN"}</button>
-              <button onClick={() => { window.location.href = "/storm-map"; }} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>STORM MAP</button>
+              {bridgeLayout ? (
+                <Link href="/storm-map" className={`bc-header-nav border font-black ${control}`}>Storm Map</Link>
+              ) : (
+                <button onClick={() => { window.location.href = "/storm-map"; }} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>STORM MAP</button>
+              )}
               <button onClick={toggleTheme} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{day ? "NIGHT MODE" : "DAY MODE"}</button>
             </div>
           </div>
         </header>
 
-        <div className="mt-[5px] grid grid-cols-[minmax(0,1fr)_330px] gap-[5px] max-[900px]:grid-cols-1">
+        <div className="bc2-workspace mt-[5px] grid grid-cols-[minmax(0,1fr)_330px] gap-[5px] max-[900px]:grid-cols-1">
           <section id="v12-section-chart" className={`relative min-w-0 border ${panel}`}>
             <div id="bc-chart-tools" className={`absolute left-2 top-2 z-[1100] flex gap-1 border p-1 ${day ? "border-slate-300 bg-white/95" : "border-white/20 bg-[#04080c]/90"}`}>
               <button onClick={centerOwnShip} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${control}`}>OWN SHIP</button>
@@ -373,7 +381,7 @@ export default function NavDashConsole() {
 
           <aside className="min-w-[330px] max-[900px]:min-w-0">
             <section id="bc-v2-instruments" className={`flex min-h-[650px] h-full flex-col border ${panel}`}>
-              <div className="bc2-rail-title border-b border-white/10 p-3.5">
+              <div className="bc2-rail-title relative border-b border-white/10 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`block text-[8px] font-black tracking-[.16em] ${day ? "text-[#52606d]" : "text-wardGold"}`}>VOYAGE</span>
                   <BridgeWaypointEtaList day={day} />
@@ -381,17 +389,33 @@ export default function NavDashConsole() {
                 <b id="bc2-route" className={`mt-2 block truncate text-lg font-black ${day ? "text-[#1f3a56]" : "text-wardGold"}`}>{routeName}</b>
                 <small id="bc2-dest" className="mt-1.5 block truncate text-[11px] text-slate-400">{destination?.name || "--"}</small>
               </div>
+              {bridgeLayout && (
+                <div className="bc2-watch-readouts">
+                  <div className="bc2-next-waypoint">
+                    <span className="bc2-readout-label">Next waypoint</span>
+                    <strong>{next?.name || next?.id || "--"}</strong>
+                  </div>
+                  <div>
+                    <span className="bc2-readout-label">XTE</span>
+                    <strong id="bc2-xte">{xte}</strong>
+                  </div>
+                  <div>
+                    <span className="bc2-readout-label">Destination ETA</span>
+                    <strong id="bc2-eta">{eta}</strong>
+                  </div>
+                </div>
+              )}
               <div className="bc2-pos border-b border-white/10 p-3.5"><label className="block text-[8px] font-black tracking-[.16em] text-slate-500">OWN SHIP</label><strong id="bc2-lat" className="mt-1 block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LAT ${ddm(ownShip.lat, true)}` : "--"}</strong><strong id="bc2-lon" className="block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LON ${ddm(ownShip.lon, false)}` : "--"}</strong></div>
               <div className="bc2-big-grid grid grid-cols-2 border-b border-white/10">
                 <div className="border-b border-r border-white/10 p-3"><label>COG</label><strong id="bc2-cog">{ownShip ? `${ownShip.cog.toFixed(1)}°` : "--"}</strong></div>
                 <div className="border-b border-white/10 p-3"><label>SOG</label><strong id="bc2-sog">{ownShip ? `${ownShip.sog.toFixed(1)} KT` : "--"}</strong></div>
                 <div className="border-r border-white/10 p-3"><label>HDG</label><strong id="bc2-hdg">{ownShip?.heading == null ? "--" : `${ownShip.heading.toFixed(0)}°`}</strong></div>
-                <div className="p-3"><label>XTE</label><strong id="bc2-xte">{metrics ? `${metrics.xte.toFixed(2)} NM ${metrics.side}` : "--"}</strong></div>
+                {!bridgeLayout && <div className="p-3"><label>XTE</label><strong id="bc2-xte">{xte}</strong></div>}
               </div>
               <div className="bc2-leg border-b border-white/10 p-3.5"><label>ACTIVE LEG</label><strong id="bc2-leg" className={`block text-2xl font-black ${day ? "text-[#1f3a56]" : "text-wardGold"}`}>{legText}</strong><small id="bc2-legname" className="hidden">{start && next ? `${start.name} → ${next.name}` : "--"}</small></div>
               <div className="bc2-small-grid grid grid-cols-2 border-b border-white/10">
                 <div className="border-b border-r border-white/10 p-3"><label>DTG</label><strong id="bc2-dtg">{dtg === null ? "--" : `${dtg.toFixed(0)} NM`}</strong></div>
-                <div className="border-b border-white/10 p-3"><label>ETA</label><strong id="bc2-eta">{etaText(etaHours, destination)}</strong></div>
+                {!bridgeLayout && <div className="border-b border-white/10 p-3"><label>ETA</label><strong id="bc2-eta">{eta}</strong></div>}
                 <div className="border-r border-white/10 p-3"><label>BRG</label><strong id="bc2-brg">{brg === null ? "--" : `${brg.toFixed(1)}°T`}</strong></div>
                 <div className="p-3"><label>CORRIDOR</label><strong>2.0 NM</strong></div>
               </div>
