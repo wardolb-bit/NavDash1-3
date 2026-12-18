@@ -81,8 +81,8 @@ function zoneIndex(lon: number) {
 }
 
 function zoneLabel(index: number) {
-  const hours = Math.max(-12, Math.min(12, index));
-  return hours === 0 ? "ZD 0" : `ZD ${hours > 0 ? "+" : ""}${hours}`;
+  const hours = Math.max(-12, Math.min(12, -index));
+  return `UTC${hours >= 0 ? "+" : ""}${hours}`;
 }
 
 function nextZoneFromMotion(position: Position) {
@@ -105,7 +105,7 @@ function nextZoneFromMotion(position: Position) {
   const probeLon = normalizeLongitude(boundary + (eastbound ? 0.001 : -0.001));
   const nextZone = zoneIndex(probeLon);
   const idl = Math.abs(boundary) === 180;
-  return { distance, label: idl ? `NEXT ${zoneLabel(nextZone)} / IDL` : `NEXT ${zoneLabel(nextZone)}` };
+  return { distance, label: `${zoneLabel(zoneIndex(currentLon))} → ${zoneLabel(nextZone)}${idl ? " / IDL" : ""}` };
 }
 
 export function BridgeNextWaypointDistance() {
@@ -193,7 +193,7 @@ export function BridgeNextWaypointDistance() {
         ? `NEXT WPT ${routeLegDistanceNm(position, next).toFixed(1)} NM`
         : "NEXT WPT --";
       const transition = position ? nextZoneFromMotion(position) : null;
-      zoneDisplay.textContent = transition ? `${transition.label} ${transition.distance.toFixed(0)} NM` : "NEXT ZD --";
+      zoneDisplay.textContent = transition ? `${transition.label} • ${transition.distance.toFixed(0)} NM` : position ? `${zoneLabel(zoneIndex(position.lon))} → --` : "UTC --";
     };
 
     const themeObserver = new MutationObserver(render);
