@@ -32,6 +32,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
                 <option value="" disabled>Select an account</option>
                 <option value="bridge">Bridge</option>
                 <option value="ecr">ECR</option>
+                <option value="crew">Crew</option>
               </select>
             </label>
             <label className="grid gap-2 text-sm font-medium">
