@@ -71,18 +71,26 @@ export default function Plan(){
     if(!times.length){setStatus("No planned positions in the next 96 hours.");return}
     const token=request.current=new AbortController();
     setBusy(true);setStatus("Requesting NOAA wind and sea forecasts…");
-    const body=JSON.stringify({points,validTimes:times.map(t=>new Date(t).toISOString())});
     await Promise.all(["atmos","wave"].map(async key=>{
-      try{
-        const res=await fetch("/api/gfs-"+key+"-route",{method:"POST",headers:{"Content-Type":"application/json"},body,signal:token.signal});
-        if(!res.ok)throw Error();
-        const {frames}=await res.json();
-        const result={};
-        for(const f of frames){
-          result[Date.parse(f.validAt)]=new Map(f.points.map(p=>[p.distanceNm,p]));
+      const wave=key==="wave";
+      const size=wave?4:times.length;
+      for(let i=0;i<times.length && !token.signal.aborted;i+=size){
+        const batch=times.slice(i,i+size);
+        const body=JSON.stringify({points,planner:wave,validTimes:batch.map(t=>new Date(t).toISOString())});
+        try{
+          const res=await fetch("/api/gfs-"+key+"-route",{method:"POST",headers:{"Content-Type":"application/json"},body,signal:token.signal});
+          if(!res.ok)throw Error(res.status===504?"Wave request timed out.":"Wave request failed (HTTP "+res.status+").");
+          const {frames,gribFailures}=await res.json();
+          const result={};
+          for(const f of frames){
+            result[Date.parse(f.validAt)]=new Map(f.points.map(p=>[p.distanceNm,p]));
+          }
+          if(!token.signal.aborted)setWx(old=>({...old,[key]:{...old[key],...result},
+            waveError:wave&&gribFailures?"Some NOAA wave files could not be read.":old.waveError}));
+        }catch(err){
+          if(wave&&!token.signal.aborted)setWx(old=>({...old,waveError:err.message?.startsWith("Wave request")?err.message:"Wave service unavailable."}));
         }
-        if(!token.signal.aborted)setWx(old=>({...old,[key]:result}));
-      }catch{if(!token.signal.aborted)setWx(old=>({...old,[key]:{}}))}
+      }
     }));
     if(!token.signal.aborted){setBusy(false);setStatus("")}
   }
@@ -117,6 +125,7 @@ export default function Plan(){
       <header><h2>{plan?plan.routeName+" · "+plan.count+" WPT":"Waypoint schedule"}</h2>
       {ready&&<button onClick={()=>setSamples(!samples)}>{samples?"Waypoints only":"Show offshore samples"}</button>}</header>
       <p role="status">{status || (!plan?"Import an RTZ to calculate the passage. Your active bridge route stays unchanged.":!ready?"Enter a departure and speed between 0.1 and 100 kt.":wx.now?"NOAA requested "+display(wx.now,0)+" UTC · "+winds.length+"/"+rows.length+" wind samples · "+seas.length+"/"+rows.length+" sea samples. Peaks use available samples only.":"Load forecast for the current departure and speed.")}</p>
+      {wx.now&&!busy&&!status&&(wx.waveError||!seas.length)&&<p role="alert">{wx.waveError||"No sea heights returned for these positions and times."} Select Load forecast to retry.</p>}
       {ready&&<div className="scroll"><table><thead><tr>{["WPT","Waypoint","Leg NM","Total NM","ETA "+zone(z),"ETA UTC","WX UTC","Wind ° / kt","Gust kt","Seas ft","Period s","Swell ft"].map(h=><th key={h}>{h}</th>)}</tr></thead>
       <tbody>{rows.map((p,i)=>!samples&&!p.num?null:<tr key={i} className={p.num?"":"sample"}>
         <td>{p.num||"·"}</td><td>{p.name|| (p.num?"WP "+p.num:"En route")}<div>{p.lat.toFixed(4)}, {p.lon.toFixed(4)}</div></td>

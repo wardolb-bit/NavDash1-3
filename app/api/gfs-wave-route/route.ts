@@ -115,8 +115,9 @@ function forecastHourFor(run: ModelRun, validAt: Date) {
   return Math.max(0, Math.min(120, rawHour));
 }
 
-async function modelRunFor(validTimes: Date[]) {
+async function modelRunFor(validTimes: Date[], planner = false) {
   for (const run of candidateRuns()) {
+    if (planner && validTimes.some(t => t.getTime() < run.cycleTime.getTime() || t.getTime() - run.cycleTime.getTime() > 120 * 3600000)) continue;
     const forecastHours = Array.from(new Set(validTimes.map((validAt) => forecastHourFor(run, validAt))));
     try {
       const checks = await Promise.all(forecastHours.map(async (forecastHour) => {
@@ -126,7 +127,7 @@ async function modelRunFor(validTimes: Date[]) {
         });
         if (!response.ok) return false;
         const text = await response.text();
-        return text.includes(":HTSGW:") && text.includes(":PERPW:") && text.includes(":DIRPW:");
+        return text.includes(":HTSGW:") && (planner || (text.includes(":PERPW:") && text.includes(":DIRPW:")));
       }));
       if (checks.every(Boolean)) return run;
     } catch {
@@ -187,8 +188,14 @@ function filterUrl(run: ModelRun, forecastHour: number, bounds: Bounds) {
   return `${NOMADS}/cgi-bin/filter_gfswave.pl?${params.toString()}`;
 }
 
-async function fetchWaveFields(run: ModelRun, forecastHour: number, bounds: Bounds): Promise<WaveFields> {
-  const response = await fetch(filterUrl(run, forecastHour, bounds), {
+async function fetchWaveFields(run: ModelRun, forecastHour: number, bounds: Bounds, heightOnly = false): Promise<WaveFields> {
+  const url = new URL(filterUrl(run, forecastHour, bounds));
+  if (heightOnly) {
+    for (const key of Array.from(url.searchParams.keys())) {
+      if ((key.startsWith("var_") && key !== "var_HTSGW") || key === "lev_1_in_sequence") url.searchParams.delete(key);
+    }
+  }
+  const response = await fetch(url.toString(), {
     headers: { "User-Agent": USER_AGENT, Accept: "application/octet-stream" },
     cache: "no-store",
   });
@@ -299,7 +306,7 @@ export async function POST(request: Request) {
     }
 
     const [run, noaaResponse] = await Promise.all([
-      modelRunFor(validTimes),
+      modelRunFor(validTimes, body?.planner === true),
       loadRouteWeather(new Request(new URL("/api/noaa-route-weather", request.url), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -327,7 +334,8 @@ export async function POST(request: Request) {
       try {
         waveFields = await fetchWaveFields(run, forecastHour, bounds);
       } catch {
-        gribFailures += 1;
+        if (body?.planner === true) waveFields = await fetchWaveFields(run, forecastHour, bounds, true).catch(() => null);
+        if (!waveFields) gribFailures += 1;
       }
 
       const localFrame = nearestNoaaFrame(noaaFrames, validAt);
