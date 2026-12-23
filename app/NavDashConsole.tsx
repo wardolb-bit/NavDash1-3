@@ -379,6 +379,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               ) : (
                 <button onClick={() => { window.location.href = "/storm-map"; }} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>STORM MAP</button>
               )}
+              <Link href="/navbrief" className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black inline-flex items-center justify-center ${control}`}>NAV BRIEF</Link>
               <button onClick={toggleTheme} className={`h-[30px] min-w-[108px] border px-2 text-[10px] font-black ${control}`}>{day ? "NIGHT MODE" : "DAY MODE"}</button>
             </div>
           </div>
