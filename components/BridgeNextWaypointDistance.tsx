@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import { getAisWebSocketUrl } from "../lib/aisWebSocket";
 import {
   geodesicDistanceNm,
-  normalizeLongitude,
   normalizeLongitudeDelta,
   normalizeRouteWaypoints,
   routeLegDistanceNm,
@@ -76,38 +75,6 @@ function passageMetrics(position: Position, from: RouteWaypoint, to: RouteWaypoi
   return { projectionRatio: legSq <= 0.000001 ? 0 : (wx * vx + wy * vy) / legSq };
 }
 
-function zoneIndex(lon: number) {
-  return -Math.floor((lon + 7.5) / 15);
-}
-
-function zoneLabel(index: number) {
-  const hours = Math.max(-12, Math.min(12, -index));
-  return `UTC${hours >= 0 ? "+" : ""}${hours}`;
-}
-
-function nextZoneFromMotion(position: Position) {
-  if (!Number.isFinite(position.cog)) return null;
-  const cog = position.cog as number;
-  const eastComponent = Math.sin(cog * Math.PI / 180);
-  if (Math.abs(eastComponent) < 0.05) return null;
-  const eastbound = eastComponent > 0;
-  const currentLon = position.lon;
-  let boundary: number;
-  if (eastbound) {
-    boundary = 7.5 + 15 * Math.floor((currentLon - 7.5) / 15 + 1);
-    if (boundary > 180) boundary = 180;
-  } else {
-    boundary = 7.5 + 15 * Math.ceil((currentLon - 7.5) / 15 - 1);
-    if (boundary < -180) boundary = -180;
-  }
-  const deltaLon = Math.abs(boundary - currentLon);
-  const distance = deltaLon * 60 * Math.max(0, Math.cos(position.lat * Math.PI / 180));
-  const probeLon = normalizeLongitude(boundary + (eastbound ? 0.001 : -0.001));
-  const nextZone = zoneIndex(probeLon);
-  const idl = Math.abs(boundary) === 180;
-  return { distance, label: `${zoneLabel(zoneIndex(currentLon))} → ${zoneLabel(nextZone)}${idl ? " / IDL" : ""}` };
-}
-
 export function BridgeNextWaypointDistance() {
   useEffect(() => {
     let closed = false;
@@ -171,13 +138,7 @@ export function BridgeNextWaypointDistance() {
       }
       styleChip(display);
 
-      let zoneDisplay = document.getElementById("bc2-top-zone") as HTMLElement | null;
-      if (!zoneDisplay) {
-        zoneDisplay = document.createElement("span");
-        zoneDisplay.id = "bc2-top-zone";
-        display.insertAdjacentElement("afterend", zoneDisplay);
-      }
-      styleChip(zoneDisplay);
+
 
       const previous = route[activeWaypointIndex - 1];
       const next = route[activeWaypointIndex];
@@ -192,8 +153,7 @@ export function BridgeNextWaypointDistance() {
       display.textContent = position && next
         ? `NEXT WPT ${routeLegDistanceNm(position, next).toFixed(1)} NM`
         : "NEXT WPT --";
-      const transition = position ? nextZoneFromMotion(position) : null;
-      zoneDisplay.textContent = transition ? `${transition.label} • ${transition.distance.toFixed(0)} NM` : position ? `${zoneLabel(zoneIndex(position.lon))} → --` : "UTC --";
+
     };
 
     const themeObserver = new MutationObserver(render);
@@ -263,7 +223,6 @@ export function BridgeNextWaypointDistance() {
         socket.close();
       }
       document.getElementById("bc2-top-nextwpt")?.remove();
-      document.getElementById("bc2-top-zone")?.remove();
     };
   }, []);
 
