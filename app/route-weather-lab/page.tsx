@@ -295,6 +295,42 @@ function mergeWave(base: WeatherResponse, wave: WaveResponse | null): WeatherRes
 }
 
 
+function printStamp(date: Date) {
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0,16).replace("T"," ") : "—";
+}
+
+function ForecastSheet({ weather, name, speed, start, hours, live, rows, clipped }: {
+  weather: WeatherResponse; name: string; speed: number; start: number; hours: number;
+  live: boolean; rows: EncounterPoint[]; clipped: boolean;
+}) {
+  const value = (n?: number | null, digits=0) => n != null && Number.isFinite(n) ? n.toFixed(digits) : "—";
+  const peak = (key: "windKt" | "gustKt" | "waveHeightFt", unit: string) => {
+    const p = maxBy(rows,key);
+    return p ? value(p[key],key==="waveHeightFt"?1:0)+" "+unit+" at "+printStamp(p.eta).slice(5) : "—";
+  };
+  return <article id="wx-sheet">
+    <header>NAVDASH &nbsp; / &nbsp; NOAA ROUTE FORECAST &nbsp; · &nbsp; {hours ? hours+" HOURS" : "ALL AVAILABLE"} &nbsp; · &nbsp; UTC</header>
+    <h1>{name}</h1>
+    <p>Outlook from {printStamp(new Date(start))} UTC · {live?"AIS position":"Planned passage"} · {speed.toFixed(1)} kt</p>
+    <p>{weather.provider} · {weather.product} · Generated {printStamp(new Date(weather.generatedAt))} UTC</p>
+    <p className="peaks">Peak wind {peak("windKt","kt")} &nbsp; / &nbsp; Gust {peak("gustKt","kt")} &nbsp; / &nbsp; Seas {peak("waveHeightFt","ft")}</p>
+    {clipped && <p><b>Partial coverage.</b> Samples outside the available forecast period are omitted.</p>}
+    {rows.some(p=>p.windKt==null || p.waveHeightFt==null) && <p><b>Incomplete data.</b> Wind or sea height unavailable at some positions.</p>}
+    <p>Times in UTC (MM-DD HH:mm). NM measured from route origin. Positions in decimal degrees, north and east positive. A dash means unavailable.</p>
+    <table>
+      <thead><tr><th>Vessel ETA</th><th>Forecast valid</th><th>NM</th><th>Latitude / Longitude</th><th>Wind<br/>dir · kt</th><th>Gust<br/>kt</th><th>Seas<br/>dir · ft · s</th><th>Swell<br/>dir · ft · s</th></tr></thead>
+      <tbody>{rows.map((p,i)=><tr key={i}>
+        <td>{printStamp(p.eta).slice(5)}</td><td>{printStamp(p.validAt).slice(5)}</td>
+        <td>{value(p.distanceNm,1)}</td><td>{value(p.lat,3)} / {value(p.lon,3)}</td>
+        <td>{compass(p.windDirectionDeg)} {value(p.windKt)}</td><td>{value(p.gustKt)}</td>
+        <td>{compass(p.waveDirectionDeg)} {value(p.waveHeightFt,1)} / {value(p.wavePeriodSec,1)}</td>
+        <td>{compass(p.swellDirectionDeg)} {value(p.swellHeightFt,1)} / {value(p.swellPeriodSec,1)}</td>
+      </tr>)}</tbody>
+    </table>
+    <p>NavDash route estimates use the nearest available forecast time for each predicted position. Review current official marine warnings separately.</p>
+  </article>;
+}
+
 export default function RouteWeatherLabPage() {
   const mapEl = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
@@ -964,9 +1000,31 @@ export default function RouteWeatherLabPage() {
     );
   }
 
+  const printableRows = timelinePoints.map(({point})=>point).filter(p=>p.eta.getTime()>=earliestForecastMs);
+  const printable = weather && printableRows.length > 0;
+  const printGap = upcomingPassage.some(p=>(!timelineHours || p.eta.getTime()<=outlookReferenceMs+timelineHours*3600000)
+    && (p.beyondHorizon || p.eta.getTime()<earliestForecastMs));
+
   return (
-    <main className="min-h-screen bg-[#04080c] p-2 text-slate-100">
+    <main className={`min-h-screen bg-[#04080c] p-2 text-slate-100 ${printable?"wx-printable":""}`}>
       <style>{`
+        #wx-sheet { display:none }
+        @media print {
+          @page { size:landscape; margin:12mm }
+          html, body, main.wx-printable { height:auto!important; overflow:visible!important; background:white!important; padding:0!important; margin:0!important; min-height:0!important }
+          main.wx-printable > :not(#wx-sheet), body:has(#wx-sheet) > :not(:has(#wx-sheet)):not(main.wx-printable) { display:none!important }
+          #wx-sheet { display:block; font:10pt/1.35 Arial,sans-serif; color:#111 }
+          #wx-sheet * { color:#111!important; background:white!important; text-shadow:none!important }
+          #wx-sheet header { border-bottom:2px solid; padding-bottom:5pt; font-weight:bold; letter-spacing:1pt }
+          #wx-sheet h1 { font-size:17pt; font-weight:bold; margin:5pt 0; overflow-wrap:anywhere }
+          #wx-sheet p { margin:4pt 0 }
+          #wx-sheet .peaks { font-weight:bold; padding:5pt 0; border-block:1px solid #777 }
+          #wx-sheet table { width:100%; border-collapse:collapse; font-size:9pt; font-variant-numeric:tabular-nums }
+          #wx-sheet thead { display:table-header-group }
+          #wx-sheet tr { break-inside:avoid }
+          #wx-sheet th, #wx-sheet td { padding:4pt 2pt; text-align:left; border-bottom:1px solid #bbb; white-space:nowrap }
+          #wx-sheet th { border-bottom:1.5pt solid }
+        }
         .navdash-route-forecast-popup .leaflet-popup-content-wrapper,
         .navdash-route-forecast-popup .leaflet-popup-tip {
           background: #071019 !important;
@@ -1039,7 +1097,9 @@ export default function RouteWeatherLabPage() {
           {weather && encounter.length > 0 && <section className="mt-2 border border-slate-800 bg-[#050a0f] p-3">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div><div className="text-[9px] font-black tracking-[0.14em] text-slate-500">ROUTE WEATHER TIMELINE</div><div className="text-[10px] text-slate-300">Forecast conditions at predicted vessel positions • select a card to highlight its chart marker</div></div>
-              <div className="flex gap-1">{([24, 48, 72, 0] as const).map((hours) => <button key={hours} type="button" onClick={() => { setTimelineHours(hours); setMode("encounter"); }} className={`border px-2 py-1 text-[10px] font-bold ${timelineHours === hours ? "border-amber-400/70 bg-amber-400/10 text-amber-200" : "border-slate-700 text-slate-400"}`}>{hours === 0 ? "ALL" : `${hours}H`}</button>)}</div>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" disabled={!printable} onClick={()=>window.print()} className="border border-[#c9a227]/50 bg-[#101820] px-3 py-1 text-[10px] font-black text-[#f1d56b] disabled:opacity-40">PRINT FORECAST</button>
+                {([24, 48, 72, 0] as const).map((hours) => <button key={hours} type="button" onClick={() => { setTimelineHours(hours); setMode("encounter"); }} className={`border px-2 py-1 text-[10px] font-bold ${timelineHours === hours ? "border-amber-400/70 bg-amber-400/10 text-amber-200" : "border-slate-700 text-slate-400"}`}>{hours === 0 ? "ALL" : `${hours}H`}</button>)}</div>
             </div>
             {timelinePoints.length > 0 && timelinePoints.every(({ point }) => point.windKt === null) && <div className="mb-2 border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] font-bold text-amber-200">NOAA WIND UNAVAILABLE FOR THESE FORECAST POINTS. Sea heights are from a separate forecast source; no wind values are being estimated.</div>}
             {timelinePoints.length > 0 ? <div className="flex gap-2 overflow-x-auto pb-2">
@@ -1092,6 +1152,8 @@ export default function RouteWeatherLabPage() {
           <section className="border border-slate-700/50 bg-[#071019] p-3"><div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">STATUS</div><div className="mt-2 text-[11px] leading-relaxed text-slate-300">{status}</div></section>
         </aside>
       </div>
+      {weather && printable && <ForecastSheet weather={weather} name={routeName} speed={speedKt} start={outlookReferenceMs}
+        hours={timelineHours} live={Boolean(liveRouteAnchor && ownShip)} rows={printableRows} clipped={printGap} />}
     </main>
   );
 }
