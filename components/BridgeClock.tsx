@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { normalizeLongitude, routeSignature, type RouteWaypoint } from "../lib/routeNavigation";
+import { geodesicDistanceNm, normalizeLongitude, routeSignature, type RouteWaypoint } from "../lib/routeNavigation";
 
 type Position = {lat:number; lon:number; cog?:number};
 type Plan = {mode:"Observed"|"Geographic"|"Ship"; start:string; end:string; fixed:number; change:number};
@@ -98,7 +98,10 @@ export function useClock(route:RouteWaypoint[],active:number,ship:Position|null,
     return ()=>{clearInterval(timer);window.removeEventListener("storage",read);};
   },[key]);
   const plan=(saved?.key===key && saved.plan)||defaults;
-  const current=active-1;
+  // The navigation solution keeps the last waypoint active even at arrival.
+  const atEnd=ship && active===route.length-1 && plan.change===active &&
+    geodesicDistanceNm(ship,route[active])<=0.1;
+  const current=atEnd?active:active-1;
   let label="Set time zones";
   const h=offset(plan,current,now,ship?.lon??0);
   if(plan.mode==="Geographic"){
@@ -107,7 +110,7 @@ export function useClock(route:RouteWaypoint[],active:number,ship:Position|null,
   }else if(h!==null){
     label=utc(h);
     if(plan.mode==="Ship") label+=" · HOLD";
-    else if(active>plan.change) label+=" · "+plan.end.split("/").pop();
+    else if(current>=plan.change) label+=" · "+plan.end.split("/").pop();
     else {
       const arrival=now+(etaHours??0)*3600000;
       const dest=civil(plan.end,arrival);
@@ -124,7 +127,7 @@ export function ClockButton({clock,control}:{clock:Clock;control:string}){
   const [draft,set]=useState(clock.plan);
   const [opened,open]=useState(false);
   const [error,report]=useState("");
-  const zones=(Intl as typeof Intl & {supportedValuesOf?:(key:string)=>string[]}).supportedValuesOf?.("timeZone")??[];
+  const zones=opened?(Intl as typeof Intl & {supportedValuesOf?:(key:string)=>string[]}).supportedValuesOf?.("timeZone")??[]:[];
   const options=Array.from(new Set([...zones,...ports.map(p=>p[2]),"UTC"])).sort();
   return <>
     <button type="button" id="bc2-top-zone" className={control+" border px-2 py-1"} style={{pointerEvents:"auto",cursor:"pointer"}} title="Ship clock settings"
@@ -147,7 +150,7 @@ export function ClockButton({clock,control}:{clock:Clock;control:string}){
             <select required className={control+" block w-full border p-2"} value={draft.change} onChange={e=>set({...draft,change:Number(e.target.value)})}>
               {clock.route.slice(1).map((w,i)=><option key={i} value={i+1}>WP{i+2} {w.name}</option>)}
             </select></label>
-          <small>Verify suggested port zones. ETAs use local daylight rules. The header switches when the selected waypoint is passed.</small>
+          <small>Verify suggested port zones. ETAs use local daylight rules. The header switches on waypoint advance, or within 0.1 NM of the final waypoint if selected.</small>
         </>}
         {draft.mode==="Ship" && <label>Hold fixed offset<select className={control+" block w-full border p-2"} value={draft.fixed} onChange={e=>set({...draft,fixed:Number(e.target.value)})}>
           {Array.from({length:105},(_,i)=>i/4-12).map(h=><option key={h} value={h}>{utc(h)}</option>)}
