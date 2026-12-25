@@ -1,5 +1,6 @@
 "use client";
 
+import { ClockButton, useClock, utc, type Clock } from "../components/BridgeClock";
 import Link from "next/link";
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getAisWebSocketUrl } from "../lib/aisWebSocket";
@@ -151,9 +152,14 @@ function destinationZone(position: Waypoint) {
   return null;
 }
 
-function etaText(hours: number | null, waypoint: Waypoint | undefined, from = Date.now()) {
+function etaText(hours: number | null, waypoint: Waypoint | undefined, from = Date.now(), clock?: Clock, index = 0) {
   if (hours === null || !waypoint || !Number.isFinite(hours)) return "--";
   const date = new Date(from + hours * 3600000);
+  if (clock) {
+    const hoursEast = clock.at(index, date.getTime(), waypoint.lon);
+    const local = new Date(date.getTime() + (hoursEast ?? 0) * 3600000);
+    return local.toLocaleString("en-US", { timeZone:"UTC", month:"short", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }) + " " + (hoursEast === null ? "UTC" : utc(hoursEast));
+  }
   const zone = destinationZone(waypoint);
   if (zone) return `${new Intl.DateTimeFormat("en-US", { timeZone: zone.timeZone, month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(date)} ${zone.label}`;
   const offset = Math.max(-12, Math.min(14, Math.round(waypoint.lon / 15)));
@@ -339,10 +345,11 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
   const panel = day ? "border-slate-300 bg-white" : "border-white/15 bg-[#071019]";
 
   const xte = metrics ? `${metrics.xte.toFixed(2)} NM ${metrics.side}` : "--";
-  const eta = etaText(etaHours, destination);
+  const clock = useClock(route, navigation?.activeIndex ?? activeIndex, ownShip, etaHours);
+  const eta = etaText(etaHours, destination, Date.now(), bridgeLayout ? clock : undefined, route.length-1);
   const nextWaypointEta = bridgeLayout && navigation && navigation.etaHours !== null
     && ownShip && aisStatus === "GPS LIVE" && !waypointEtaFixExpired
-    ? etaText(navigation.nextDistance / ownShip.sog, navigation.next, ownShip.lastSeen)
+    ? etaText(navigation.nextDistance / ownShip.sog, navigation.next, ownShip.lastSeen, clock, navigation.activeIndex)
     : "--";
 
   return (
@@ -358,6 +365,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
             <span id="bc2-top-route" className={`border px-2 py-1 ${control}`}>{routeLoaded ? routeName : "NO ROUTE"}</span>
             <span id="bc2-top-leg" className={`border px-2 py-1 ${control}`}>{legText === "--" ? "LEG --" : `LEG ${legText}`}</span>
             <span id="bc2-top-dtg" className={`border px-2 py-1 ${control}`}>{dtg === null ? "DTG --" : `DTG ${dtg.toFixed(0)} NM`}</span>
+            {bridgeLayout && <ClockButton key={clock.key} clock={clock} control={control} />}
           </div>
           <div className="bc2-clock flex items-center justify-end gap-3 text-right text-[9px] font-black tracking-[.16em] text-wardGold">
             <span>NAVIGATION</span>
@@ -401,7 +409,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               <div className="bc2-rail-title relative border-b border-white/10 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`block text-[8px] font-black tracking-[.16em] ${day ? "text-[#52606d]" : "text-wardGold"}`}>VOYAGE</span>
-                  <BridgeWaypointEtaList day={day} />
+                  <BridgeWaypointEtaList clock={clock} day={day} />
                 </div>
                 <b id="bc2-route" className={`mt-2 block truncate text-lg font-black ${day ? "text-[#1f3a56]" : "text-wardGold"}`}>{routeName}</b>
                 <small id="bc2-dest" className="mt-1.5 block truncate text-[11px] text-slate-400">{destination?.name || "--"}</small>
