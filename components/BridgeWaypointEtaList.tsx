@@ -1,4 +1,6 @@
 "use client";
+import { utc, type Clock } from "./BridgeClock";
+import { routeSignature } from "../lib/routeNavigation";
 import { useEffect, useState } from "react";
 import { getAisWebSocketUrl } from "../lib/aisWebSocket";
 import { geodesicDistanceNm, normalizeRouteWaypoints, routeLegDistanceNm, type RouteWaypoint } from "../lib/routeNavigation";
@@ -24,15 +26,12 @@ function extractRoute(data:any):Route|null{
  const index=Number(data?.activeWaypointIndex);
  return {waypoints,active:Number.isFinite(index)?Math.max(1,Math.min(waypoints.length-1,Math.trunc(index))):1};
 }
-// Zone Description is positive west and negative east. Local nautical time = UTC - ZD.
-function zd(lon:number){return Math.max(-12,Math.min(12,-Math.floor((lon+7.5)/15)));}
-function zdText(zone:number){return `ZD ${zone>0?"+":""}${zone} (UTC${-zone>=0?"+":""}${-zone})`;}
 function localEta(at:number,zone:number){
  const date=new Date(at-zone*3600000);
  const stamp=`${date.getUTCDate().toString().padStart(2,"0")} ${date.toLocaleString("en-US",{month:"short",timeZone:"UTC"})} ${date.getUTCHours().toString().padStart(2,"0")}:${date.getUTCMinutes().toString().padStart(2,"0")}`;
  return stamp;
 }
-export function BridgeWaypointEtaList({ day }: { day: boolean }){
+export function BridgeWaypointEtaList({ day, clock }: { day: boolean; clock?: Clock }){
  const [route,setRoute]=useState<Route|null>(null);
  const [fix,setFix]=useState<Fix|null>(null);
  const [now,setNow]=useState(Date.now());
@@ -75,6 +74,7 @@ export function BridgeWaypointEtaList({ day }: { day: boolean }){
  },[]);
  const good=!!fix&&now-fix.received<45000&&fix.sog>0.1;
  const speed=good?fix!.sog:NaN;
+ const matched=route && clock?.key==="navdash-clock-v1:"+routeSignature(route.waypoints);
  const rows=route?.waypoints.map((wp,index)=>{
   const passed=index<route.active;
   let nm=NaN;
@@ -82,8 +82,9 @@ export function BridgeWaypointEtaList({ day }: { day: boolean }){
    nm=routeLegDistanceNm(fix,route.waypoints[route.active]);
    for(let leg=route.active+1;leg<=index;leg++)nm+=geodesicDistanceNm(route.waypoints[leg-1],route.waypoints[leg]);
   }
-  const zone=zd(wp.lon);
-  const eta=!passed&&good&&Number.isFinite(nm)?localEta(now+nm/speed*3600000,zone):"—";
+  const at=!passed&&good&&Number.isFinite(nm)?now+nm/speed*3600000:now;
+  const zone=matched?clock?.at(index,at,wp.lon):null;
+  const eta=!passed&&good&&Number.isFinite(nm)?localEta(at,-(zone??0)):"—";
   return {wp,index,passed,nm,zone,eta};
  })||[];
  return <>
@@ -94,17 +95,17 @@ export function BridgeWaypointEtaList({ day }: { day: boolean }){
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
     <strong>ACTIVE ROUTE · WAYPOINT ARRIVALS</strong><button onClick={()=>setOpen(false)} aria-label="Close waypoint ETAs">✕</button>
    </div>
-   <p style={{fontSize:11,opacity:.8,margin:"0 0 10px"}}>{good?`LIVE SOG ${speed.toFixed(1)} KT · ETA assumes constant SOG`:"LIVE SOG UNAVAILABLE · ETA SUPPRESSED"} · Waypoint nautical ZD</p>
+   <p style={{fontSize:11,opacity:.8,margin:"0 0 10px"}}>{good?`LIVE SOG ${speed.toFixed(1)} KT · ETA assumes constant SOG`:"LIVE SOG UNAVAILABLE · ETA SUPPRESSED"} · {matched?clock?.plan.mode:"UTC"}</p>
    {!route?<p>No active route loaded.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontVariantNumeric:"tabular-nums"}}>
     <thead><tr style={{textAlign:"left",fontSize:10,opacity:.7}}><th style={{padding:"6px 4px"}}>WAYPOINT</th><th>DTG NM</th><th>ETA LOCAL</th><th>ZONE</th></tr></thead>
     <tbody>{rows.map(row=><tr key={row.index} style={{borderTop:"1px solid #58728644",opacity:row.passed?.45:1}}>
      <td style={{padding:"9px 4px",maxWidth:150,overflowWrap:"anywhere"}}>{row.wp.name||`WP${String(row.index+1).padStart(2,"0")}`}{row.passed?" · PASSED":row.index===route.active?" · NEXT":""}</td>
      <td style={{whiteSpace:"nowrap"}}>{row.passed?"—":Number.isFinite(row.nm)?row.nm.toFixed(1):"—"}</td>
      <td style={{whiteSpace:"nowrap",fontWeight:600}}>{row.eta}</td>
-     <td style={{whiteSpace:"nowrap",fontSize:10}}>{zdText(row.zone)}</td>
+     <td style={{whiteSpace:"nowrap",fontSize:10}}>{row.zone==null?"UTC":utc(row.zone)}</td>
     </tr>)}</tbody>
    </table></div>}
-   <p style={{fontSize:10,opacity:.7,marginBottom:0}}>Planning estimate only. Based on current SOG along remaining route legs, without weather, current or maneuvering allowance. ZD is a longitude-based nautical zone, not civil time.</p>
+   <p style={{fontSize:10,opacity:.7,marginBottom:0}}>Planning estimate only. Based on current SOG along remaining route legs, without weather, current or maneuvering allowance. Unset zones use UTC.</p>
   </section>}
  </>;
 }
