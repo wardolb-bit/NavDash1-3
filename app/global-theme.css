@@ -285,3 +285,11 @@ html[data-navdash-theme="day"] #v12-map input[type="range"]::-moz-range-track {
     flex: 0 0 auto !important;
   }
 }
+
+/* Main chart toolbar: uniform green labels, including native and quick-access links. */
+html[data-navdash-theme="bridge-night"] .navdash-v12-night > header > :first-child > :last-child > :is(button, label, a) {
+  color: #86efac !important;
+}
+html[data-navdash-theme="day"] .navdash-v12-day > header > :first-child > :last-child > :is(button, label, a) {
+  color: #067647 !important;
+}
