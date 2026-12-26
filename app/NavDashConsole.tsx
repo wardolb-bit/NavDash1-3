@@ -176,6 +176,44 @@ function mapInstance() {
   return null;
 }
 
+function HeadingRose({ heading, day }: { heading: number | null; day: boolean }) {
+  const valid = heading !== null && Number.isFinite(heading) && heading >= 0 && heading < 360;
+  const value = valid ? heading : null;
+  const ink = day ? "#40566a" : "#a0b1bf";
+  const ring = day ? "#a4b3bf" : "#344957";
+  const gold = day ? "#805b16" : "#e6bb6e";
+  const cyan = day ? "#08758c" : "#69d6ed";
+  return (
+    <div className="pointer-events-none absolute bottom-8 right-3 z-[700] w-[160px] max-[1100px]:w-[132px] rounded-full" role="img" aria-label={value === null ? "True heading unavailable" : `True heading ${Math.round(value) % 360} degrees`}>
+      <svg viewBox="0 0 260 285" className="block w-full h-auto" aria-hidden="true">
+        <circle cx="130" cy="121" r="118" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
+        <circle cx="130" cy="121" r="98" fill="none" stroke={ring} />
+        {Array.from({ length: 72 }, (_, i) => {
+          const a = i * 5;
+          return <line key={a} x1="130" y1={a % 30 === 0 ? 7 : a % 10 === 0 ? 12 : 16} x2="130" y2="23" transform={`rotate(${a} 130 121)`} stroke={ink} strokeWidth={a % 30 === 0 ? 1.6 : .8} />;
+        })}
+        {["N", "NE", "E", "SE", "S", "SW", "W", "NW"].map((label, i) => {
+          const a = i * Math.PI / 4;
+          return <text key={label} x={130 + 80 * Math.sin(a)} y={125 - 80 * Math.cos(a)} textAnchor="middle" fill={i === 0 ? gold : ink} fontSize={i % 2 === 0 ? 15 : 11} fontWeight="600">{label}</text>;
+        })}
+        <circle cx="130" cy="121" r="58" fill="none" stroke={ring} strokeDasharray="2 5" />
+        {value !== null && <g transform={`rotate(${value} 130 121)`}>
+          <path d="M130 8 L124 20 L136 20 Z" fill={gold} />
+          <line x1="130" y1="25" x2="130" y2="77" stroke={gold} strokeWidth="1.5" strokeDasharray="5 4" />
+          <path d="M130 73 Q148 88 149 109 L149 155 Q130 165 111 155 L111 109 Q112 88 130 73 Z" fill={day ? "#dce8ef" : "#1b3544"} stroke={cyan} strokeWidth="1.8" />
+          <rect x="118" y="95" width="24" height="19" rx="2" fill={cyan} fillOpacity=".45" stroke={cyan} />
+          <rect x="118" y="121" width="24" height="29" rx="1" fill={day ? "#edf4f7" : "#10212c"} stroke={ring} />
+          <circle cx="111" cy="114" r="2.5" fill="#ef6666" />
+          <circle cx="149" cy="114" r="2.5" fill="#55c991" />
+        </g>}
+        <rect x="65" y="224" width="130" height="57" rx="8" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
+        <text x="130" y="250" textAnchor="middle" fill={gold} fontSize="24" fontWeight="700">{value === null ? "---" : `${String(Math.round(value) % 360).padStart(3, "0")}° T`}</text>
+        <text x="130" y="269" textAnchor="middle" fill={ink} fontSize="11" fontWeight="600">{value === null ? "HDG UNAVAILABLE" : "TRUE HEADING"}</text>
+      </svg>
+    </div>
+  );
+}
+
 export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?: boolean }) {
   const { nightMode, toggleTheme } = useBridgeTheme();
   const day = !nightMode;
@@ -402,6 +440,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               <button onClick={() => setAisOn((v) => !v)} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${aisOn ? "border-cyan-400/60 text-cyan-400" : control}`}>AIS {aisOn ? "ON" : "OFF"}</button>
             </div>
             <div id="v12-map" className="relative h-[calc(100vh-122px)] min-h-[650px] w-full overflow-hidden bg-[#0a141d] max-[900px]:min-h-[420px]" />
+            {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} />}
           </section>
 
           <aside className="min-w-[330px] max-[900px]:min-w-0">
