@@ -9,6 +9,7 @@ import { useBridgeTheme } from "../lib/useBridgeTheme";
 import { BridgeWaypointEtaList } from "../components/BridgeWaypointEtaList";
 import {
   normalizeRouteWaypoints,
+  routeGeometryPoints,
   parseRtzRouteXml,
   type RouteWaypoint,
 } from "../lib/routeNavigation";
@@ -178,68 +179,140 @@ function mapInstance() {
 
 
 type MsiWarning = { id: string; area: string; number: string; body: string };
-function MsiOverlay({ enabled }: { enabled: boolean }) {
-  const [status, setStatus] = useState("");
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    let cleanup = () => {};
-    let timer: number | undefined;
-    const abort = new AbortController();
-    const run = async () => {
-      const map = mapInstance();
-      if (!map) { timer = window.setTimeout(run, 500); return; }
-      try {
-        setStatus("MSI: retrieving NGA warnings...");
-        const L = await import("leaflet");
-        const results = await Promise.allSettled(["XII", "HYDROPAC", "IV", "HYDROLANT"].map(async area => {
-          const response = await fetch("/api/msi/nga?area=" + area, { cache: "no-store", signal: abort.signal });
-          const data = await response.json();
-          if (!response.ok || data.ok !== true || !Array.isArray(data.warnings)) throw new Error(area);
-          return data.warnings as MsiWarning[];
-        }));
-        if (cancelled) return;
-        const layer = L.layerGroup().addTo(map);
-        cleanup = () => { layer.remove(); };
-        const seen = new Set<string>();
-        let count = 0, unmapped = 0;
-        const failed = results.filter(result => result.status === "rejected").length;
-        for (const result of results) {
-          if (result.status !== "fulfilled") continue;
-          for (const warning of result.value) {
-            if (!warning.body || seen.has(warning.id)) continue;
-            seen.add(warning.id);
-            // Only explicit degree-minute hemisphere pairs; never infer a boundary from a list.
-            const pattern = /(\d{1,2})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([NS])[\s,;/]+(\d{1,3})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([EW])/gi;
-            let found = false;
-            for (const m of warning.body.matchAll(pattern)) {
-              const lat = (Number(m[1]) + Number(m[2]) / 60) * (m[3].toUpperCase() === "S" ? -1 : 1);
-              const lon = (Number(m[4]) + Number(m[5]) / 60) * (m[6].toUpperCase() === "W" ? -1 : 1);
-              if (Number(m[2]) >= 60 || Number(m[5]) >= 60 || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
-              const popup = document.createElement("div");
-              const title = document.createElement("strong");
-              title.textContent = warning.area + " " + warning.number + " • coordinate reference only";
-              const body = document.createElement("pre");
-              body.style.cssText = "white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px";
-              body.textContent = warning.body;
-              popup.append(title, body);
-              L.circleMarker([lat, lon], { radius: 6, color: "#f59e0b", weight: 2, fillOpacity: .4 }).bindPopup(popup, { maxWidth: 360 }).addTo(layer);
-              found = true;
-              count++;
+type MsiPoint = [number, number];
+const MSI_AREAS = ["XI","XII","XIV","XVII","XVIII","HYDROPAC","IV","HYDROLANT"];
+function msiCoordinates(text: string): MsiPoint[] {
+  const pattern = /(\d{1,2})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([NS])[\s,;/]+(\d{1,3})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([EW])/gi;
+  const points: MsiPoint[] = [];
+  for (const m of text.matchAll(pattern)) {
+    const lat = (Number(m[1]) + Number(m[2])/60)*(m[3].toUpperCase()==="S"?-1:1);
+    const lon = (Number(m[4]) + Number(m[5])/60)*(m[6].toUpperCase()==="W"?-1:1);
+    if(Number(m[2])<60 && Number(m[5])<60 && Math.abs(lat)<=90 && Math.abs(lon)<=180) points.push([lat,lon]);
+  }
+  return points;
+}
+function msiCross(a:MsiPoint,b:MsiPoint,c:MsiPoint) {
+  return (b[1]-a[1])*(c[0]-a[0])-(b[0]-a[0])*(c[1]-a[1]);
+}
+function msiOnSegment(a:MsiPoint,b:MsiPoint,c:MsiPoint) {
+  return Math.abs(msiCross(a,b,c))<1e-9 && c[0]>=Math.min(a[0],b[0])-1e-9 && c[0]<=Math.max(a[0],b[0])+1e-9 && c[1]>=Math.min(a[1],b[1])-1e-9 && c[1]<=Math.max(a[1],b[1])+1e-9;
+}
+function msiIntersects(a:MsiPoint,b:MsiPoint,c:MsiPoint,d:MsiPoint) {
+  const x=msiCross(a,b,c),y=msiCross(a,b,d),z=msiCross(c,d,a),w=msiCross(c,d,b);
+  return (x*y<0 && z*w<0)||msiOnSegment(a,b,c)||msiOnSegment(a,b,d)||msiOnSegment(c,d,a)||msiOnSegment(c,d,b);
+}
+function msiInside(p:MsiPoint,poly:MsiPoint[]) {
+  let inside=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++) {
+    const a=poly[i],b=poly[j];
+    if(msiOnSegment(a,b,p))return true;
+    if((a[0]>p[0])!==(b[0]>p[0]) && p[1]<(b[1]-a[1])*(p[0]-a[0])/(b[0]-a[0])+a[1])inside=!inside;
+  }
+  return inside;
+}
+function msiBoundary(body:string,points:MsiPoint[]): MsiPoint[] | null {
+  // Only a single expressly bounded polygon with a pure coordinate list; other shapes remain reference markers.
+  const declarations=Array.from(body.matchAll(/\b(?:AREA BOUNDED BY(?: THE FOLLOWING (?:POINTS|POSITIONS))?|AREA ENCLOSED BY(?: LINES JOINING)?(?: THE FOLLOWING (?:POINTS|POSITIONS))?)\s*[:\n]/gi));
+  if(declarations.length!==1 || /\b(?:RADIUS|CIRCLE|ARC|SECTOR|EXCLUDING|EXCEPT|CANCELLED)\b/i.test(body))return null;
+  const tail=body.slice((declarations[0].index??0)+declarations[0][0].length);
+  const lines=tail.trimStart().split(/\r?\n/);
+  const coords:string[]=[];
+  for(const line of lines) {
+    if(!line.trim()) {if(coords.length)break;continue;}
+    if(!/^\s*(?:\(?[A-Z]\)?[.)]?\s+)?\d{1,2}[°º\-\s]+\d{1,2}(?:\.\d+)?['′\s]*[NS][\s,;/]+\d{1,3}[°º\-\s]+\d{1,2}(?:\.\d+)?['′\s]*[EW]\s*[,;.]?\s*$/i.test(line))break;
+    coords.push(line);
+  }
+  let poly=msiCoordinates(coords.join("\n"));
+  if(poly.length!==points.length || poly.length<3 || poly.length>100)return null;
+  if(poly[0][0]===poly[poly.length-1][0]&&poly[0][1]===poly[poly.length-1][1])poly=poly.slice(0,-1);
+  if(poly.length<3||new Set(poly.map(p=>p.join(","))).size!==poly.length)return null;
+  if(Math.max(...poly.map(p=>p[1]))-Math.min(...poly.map(p=>p[1]))>=180 || poly.some(p=>Math.abs(p[0])>=85))return null;
+  if(!poly.some((p,i)=>Math.abs(msiCross(poly[0],poly[1],p))>1e-9))return null;
+  for(let i=0;i<poly.length;i++)for(let j=i+2;j<poly.length;j++){
+    if(i===0&&j===poly.length-1)continue;
+    if(msiIntersects(poly[i],poly[(i+1)%poly.length],poly[j],poly[(j+1)%poly.length]))return null;
+  }
+  return poly;
+}
+function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] }) {
+  const [status,setStatus]=useState("");
+  const [feed,setFeed]=useState<{warnings:MsiWarning[];failed:number;partial:number;receivedAt:string}|null>(null);
+  useEffect(()=>{
+    if(!enabled){setFeed(null);return;}
+    let stopped=false;
+    let abort:AbortController|null=null;
+    const refresh=async()=>{
+      abort?.abort();
+      const controller=new AbortController();abort=controller;
+      setStatus("MSI refreshing • previous display may be stale");
+      const results=await Promise.allSettled(MSI_AREAS.map(async area=>{
+        const response=await fetch("/api/msi/nga?area="+area,{cache:"no-store",signal:controller.signal});
+        const data=await response.json();
+        if(!response.ok||data.ok!==true||!Array.isArray(data.warnings))throw new Error(area);
+        return {warnings:data.warnings as MsiWarning[],partial:!!data.partial};
+      }));
+      if(stopped||controller.signal.aborted)return;
+      const good=results.flatMap(r=>r.status==="fulfilled"?[r.value]:[]);
+      setFeed({warnings:good.flatMap(r=>r.warnings),failed:results.length-good.length,partial:good.filter(r=>r.partial).length,receivedAt:new Date().toISOString()});
+    };
+    void refresh();
+    const interval=window.setInterval(()=>void refresh(),300000);
+    return()=>{stopped=true;abort?.abort();window.clearInterval(interval);};
+  },[enabled]);
+  useEffect(()=>{
+    if(!enabled||!feed)return;
+    let stopped=false;
+    let timer:number|undefined;
+    let cleanup=()=>{};
+    const draw=async()=>{
+      const map=mapInstance();
+      if(!map){timer=window.setTimeout(draw,500);return;}
+      try{
+        const L=await import("leaflet");
+        if(stopped)return;
+        const layer=L.layerGroup().addTo(map);
+        cleanup=()=>{layer.remove();};
+        const seen=new Set<string>(),legs=new Set<number>();
+        let markers=0,polygons=0,review=0;
+        const samples=routeGeometryPoints(route,1);
+        const popup=(warning:MsiWarning,label:string)=>{
+          const node=document.createElement("div"),title=document.createElement("strong"),body=document.createElement("pre");
+          title.textContent=warning.area+" "+warning.number+" • "+label;
+          body.style.cssText="white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px";
+          body.textContent=warning.body;node.append(title,body);return node;
+        };
+        for(const warning of feed.warnings){
+          if(!warning.body||seen.has(warning.id))continue;seen.add(warning.id);
+          const points=msiCoordinates(warning.body);
+          const poly=msiBoundary(warning.body,points);
+          const color=/\b(?:FIRING|BOMBING|GUNNERY|RESTRICTED|MISSILE|LIVE FIRE)\b/i.test(warning.body)?"#ef4444":"#f59e0b";
+          if(poly){
+            polygons++;
+            L.polygon(poly,{color,weight:2,dashArray:"6 4",fillOpacity:.14}).bindPopup(popup(warning,"Parsed boundary • verify original"),{maxWidth:360}).addTo(layer);
+            for(let i=1;i<samples.length;i++){
+              const a:MsiPoint=[samples[i-1].lat,samples[i-1].lon],b:MsiPoint=[samples[i].lat,samples[i].lon];
+              if(Math.abs(a[1]-b[1])>=180||Math.abs(a[0])>=85||Math.abs(b[0])>=85)continue;
+              if(msiInside(a,poly)||msiInside(b,poly)||poly.some((p,j)=>msiIntersects(a,b,p,poly[(j+1)%poly.length])))legs.add(samples[i].legIndex);
             }
-            if (!found) unmapped++;
+          }else{
+            review++;
+            for(const point of points){
+              L.circleMarker(point,{radius:6,color,weight:2,fillOpacity:.4}).bindPopup(popup(warning,"Coordinate reference only • boundary unverified"),{maxWidth:360}).addTo(layer);markers++;
+            }
           }
         }
-        setStatus("NGA only • " + count + " coordinate references • " + unmapped + " warnings not mapped • " + failed + "/4 feeds failed • NOT route clearance");
-      } catch {
-        if (!cancelled) setStatus("MSI unavailable • verify original broadcasts");
-      }
+        for(const leg of legs){
+          const path=samples.filter((p,i)=>p.legIndex===leg||(i+1<samples.length&&samples[i+1].legIndex===leg)).map(p=>[p.lat,p.lon] as MsiPoint);
+          if(path.length>1)L.polyline(path,{color:"#ef4444",weight:5,opacity:.85,dashArray:"8 6"}).bindTooltip("Potential MSI intersection: leg "+leg+" • verify original warning").addTo(layer);
+        }
+        setStatus("MSI • "+polygons+" parsed areas • "+markers+" references • "+review+" warnings need geometry review • "+legs.size+" potential leg conflicts • "+feed.failed+"/"+MSI_AREAS.length+" feeds failed • "+feed.partial+" partial • "+feed.receivedAt.slice(11,16)+" UTC • NOT route clearance");
+      }catch{if(!stopped)setStatus("MSI map unavailable • verify broadcasts");}
     };
-    void run();
-    return () => { cancelled = true; abort.abort(); if (timer !== undefined) window.clearTimeout(timer); cleanup(); };
-  }, [enabled]);
-  if (!enabled) return null;
-  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status || "MSI loading"} <Link href="/msi" className="underline">Open MSI</Link></div>;
+    void draw();
+    return()=>{stopped=true;if(timer!==undefined)window.clearTimeout(timer);cleanup();};
+  },[enabled,feed,route]);
+  if(!enabled)return null;
+  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>Online sources only; not all NAVAREAs covered. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div></div>;
 }
 
 function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
@@ -608,7 +681,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               <button onClick={() => setAisOn((v) => !v)} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${aisOn ? "border-cyan-400/60 text-cyan-400" : control}`}>AIS {aisOn ? "ON" : "OFF"}</button>
               {bridgeLayout && <button onClick={() => setMsiOn(v => !v)} aria-pressed={msiOn} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${msiOn ? "border-amber-400/60 text-amber-400" : control}`}>MSI {msiOn ? "ON" : "OFF"}</button>}
             </div>
-            {bridgeLayout && <MsiOverlay enabled={msiOn} />}
+            {bridgeLayout && <MsiOverlay enabled={msiOn} route={route} />}
             <div id="v12-map" className="relative h-[calc(100vh-122px)] min-h-[650px] w-full overflow-hidden bg-[#0a141d] max-[900px]:min-h-[420px]" />
             {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} cog={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.cog ?? null : null} />}
             {bridgeLayout && <WeatherInstrument day={day} ship={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip : null} />}
