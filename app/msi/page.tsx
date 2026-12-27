@@ -22,6 +22,7 @@ type FeedResponse = {
   warnings?: WarningItem[];
   error?: string;
   stale?: boolean;
+  partial?: boolean;
 };
 
 type EgcMessage = {
@@ -62,7 +63,7 @@ const REGIONAL_SOURCES = [
   { label: "KOREA WARNINGS", authority: "Korea Hydrographic and Oceanographic Agency", href: "https://www.khoa.go.kr/nwb", detail: "Official Korean navigational warning board; availability not verified." },
 ] as const;
 const AREAS = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX","XXI","HYDROPAC","HYDROLANT"] as const;
-const NGA_AREAS = new Set<string>(["IV","XII","HYDROPAC","HYDROLANT"]);
+const NGA_AREAS = new Set<string>(["IV","XI","XII","XIV","XVII","XVIII","HYDROPAC","HYDROLANT"]);
 const areaLabel = (value: string) => value.startsWith("HYDRO") ? value : `NAVAREA ${value}`;
 function normalizedArea(value: string) {
   const clean = value.trim().toUpperCase().replace(/^NAVAREA\s*/, "");
@@ -342,13 +343,13 @@ export default function MsiPage() {
                   )}
                 </div>
               ) : (
-                <a href={NGA_URL} target="_blank" rel="noreferrer" className="mt-3 block rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/10 p-3 transition hover:bg-[#22d3ee]/15">
+                <a href={feed?.source || (area === "XI" ? REGIONAL_SOURCES[0].href : area === "XIV" ? MNZ_URL : area === "XVII" || area === "XVIII" ? "https://nis.ccg-gcc.gc.ca/public/rest/messages/en/search-navareas?onlyInForce=true" : NGA_URL)} target="_blank" rel="noreferrer" className="mt-3 block rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/10 p-3 transition hover:bg-[#22d3ee]/15">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-black">{NGA_AREAS.has(area) ? "NGA MSI" : "REGIONAL COVERAGE"}</span>
+                    <span className="font-black">{NGA_AREAS.has(area) ? "ONLINE MSI" : "REGIONAL COVERAGE"}</span>
                     <span className={`h-2.5 w-2.5 rounded-full ${feed?.ok ? "bg-emerald-400" : feed?.stale ? "bg-amber-400" : "bg-rose-400"}`} />
                   </div>
                   <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">
-                    {NGA_AREAS.has(area) ? "Official NGA feed with receiver fallback when unavailable." : "Online feed not connected; received shipboard messages only."} {areaLabel(area)}.
+                    {NGA_AREAS.has(area) ? "Official online source with receiver fallback when unavailable." : "Online feed not connected; received shipboard messages only."} {areaLabel(area)}.
                   </p>
                 </a>
               )}
@@ -466,9 +467,10 @@ export default function MsiPage() {
               <div className="rounded-2xl border border-white/10 bg-white/[0.045] p-3">
                 <div className="mb-3 px-1">
                   <div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{areaLabel(area)}</div>
-                  <div className="text-sm font-black text-slate-200">{feed?.ok ? "ACTIVE NGA WARNINGS" : "RECEIVED / CACHED WARNINGS"}</div>
+                  <div className="text-sm font-black text-slate-200">{feed?.ok ? "ONLINE WARNINGS" : "RECEIVED / CACHED WARNINGS"}</div>
                 </div>
                 <div className="max-h-[570px] space-y-2 overflow-y-auto pr-1">
+                  {feed?.partial && <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs font-bold text-amber-200">Partial website import. Completeness and active status not independently verified. Check official broadcasts.</div>}
                   {loading && <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm font-bold text-slate-400">Retrieving official warnings...</div>}
                   {!loading && !feed?.ok && <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 p-4 text-sm font-bold text-rose-200">{feed?.stale ? `STALE CACHE ONLY • Last successful retrieval ${formatUtc(feed.fetchedAt)} • May include cancelled warnings or omit new warnings. ` : "Feed unavailable: "}{feed?.error ?? "Unknown error"}</div>}
                   {!loading && feed?.ok && warnings.length === 0 && <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm font-bold text-slate-400">No active warnings matched this area/filter.</div>}
@@ -477,7 +479,7 @@ export default function MsiPage() {
                     const preview = warning.body.replace(/\s+/g, " ").slice(0, 190);
                     return (
                       <button key={warning.id} type="button" onClick={() => setSelected(warning)} className={`w-full rounded-xl border p-3 text-left transition ${active ? "border-[#c9a227] bg-[#c9a227]/15" : "border-white/10 bg-black/15 hover:bg-white/[0.06]"}`}>
-                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{warning.id.startsWith("egc:") ? "RECEIVED" : feed?.stale ? "STALE" : "ACTIVE"}</span></div>
+                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{warning.id.startsWith("egc:") ? "RECEIVED" : feed?.stale ? "STALE" : feed?.partial ? "ONLINE COPY" : "ACTIVE"}</span></div>
                         <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">{preview}{warning.body.length > 190 ? "…" : ""}</p>
                       </button>
                     );
@@ -490,7 +492,7 @@ export default function MsiPage() {
                   <>
                     <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
                       <div><div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{selected.area} WARNING</div><h2 className="mt-1 text-2xl font-black">{selected.number}</h2>{selected.issueDate && <div className="mt-1 text-xs font-bold text-slate-500">ISSUED {selected.issueDate}</div>}</div>
-                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">{selected.id.startsWith("egc:") ? "RECEIVED • NOT VERIFIED ACTIVE" : feed?.stale ? "STALE • NOT VERIFIED ACTIVE" : "Active on NGA source"}</span>
+                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">{selected.id.startsWith("egc:") ? "RECEIVED • NOT VERIFIED ACTIVE" : feed?.stale ? "STALE • NOT VERIFIED ACTIVE" : feed?.partial ? "ONLINE COPY • COVERAGE NOT VERIFIED" : "Active on NGA source"}</span>
                     </div>
                     <button type="button" className="mt-3 rounded-lg border border-white/20 px-3 py-2 text-xs font-black" onClick={() => printWarning(`${selected.area} ${selected.number}`, selected.body, selected.id.startsWith("egc:") ? `FELCOM 19 | Received ${formatUtc(selected.issueDate)} | Active status not verified` : `${feed?.source || NGA_URL} | Retrieved ${formatUtc(feed?.fetchedAt)}${feed?.stale ? " | STALE - VERIFY AGAINST BROADCASTS" : ""}`)}>PRINT WARNING</button>
                     <pre className="mt-5 whitespace-pre-wrap break-words font-mono text-[13px] font-semibold leading-6 text-slate-200">{selected.body}</pre>
