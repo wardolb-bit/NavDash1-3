@@ -21,6 +21,7 @@ type FeedResponse = {
   fetchedAt?: string;
   warnings?: WarningItem[];
   error?: string;
+  stale?: boolean;
 };
 
 type EgcMessage = {
@@ -79,6 +80,26 @@ function priorityClasses(priority: string) {
   return "border-slate-400/30 bg-slate-400/10 text-slate-300";
 }
 
+function printWarning(title: string, body: string, source: string) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) { frame.remove(); return; }
+  doc.title = title;
+  doc.body.style.cssText = "font:14px Arial,sans-serif;color:#111;margin:24px";
+  for (const [tag, text] of [["h1", title], ["p", source], ["pre", body], ["p", "Supplemental copy. Verify with approved GMDSS broadcasts."]]) {
+    const node = doc.createElement(tag);
+    node.textContent = text;
+    if (tag === "pre") node.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font:13px monospace";
+    doc.body.appendChild(node);
+  }
+  win.addEventListener("afterprint", () => frame.remove(), { once: true });
+  win.focus();
+  win.print();
+}
+
 export default function MsiPage() {
   const [sourceMode, setSourceMode] = useState<SourceMode>("FELCOM");
   const [area, setArea] = useState<Area>("XII");
@@ -92,18 +113,35 @@ export default function MsiPage() {
   const [egcSocketStatus, setEgcSocketStatus] = useState("CONNECTING");
   const egcWsRef = useRef<WebSocket | null>(null);
 
+  const requestSequence = useRef(0);
   async function refreshNga(targetArea: Area = area) {
+    const sequence = ++requestSequence.current;
+    const cacheKey = `navdash-msi-last-good-v1:${targetArea}`;
+    setFeed(null);
+    setSelected(null);
     setLoading(true);
     try {
       const response = await fetch(`/api/msi/nga?area=${encodeURIComponent(targetArea)}`, { cache: "no-store" });
       const data = (await response.json()) as FeedResponse;
+      if (!response.ok || data.ok !== true || !Array.isArray(data.warnings) || !data.fetchedAt) throw new Error(data.error || "Invalid warning feed");
+      if (sequence !== requestSequence.current) return;
+      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
       setFeed(data);
-      setSelected(data.ok && data.warnings?.length ? data.warnings[0] : null);
+      setSelected(data.warnings[0] ?? null);
     } catch (error) {
-      setFeed({ ok: false, error: error instanceof Error ? error.message : "Unable to load feed" });
-      setSelected(null);
+      if (sequence !== requestSequence.current) return;
+      const message = error instanceof Error ? error.message : "Unable to load feed";
+      let cached: FeedResponse | null = null;
+      try { cached = JSON.parse(localStorage.getItem(cacheKey) || "null"); } catch {}
+      if (cached?.ok && cached.area === targetArea && Array.isArray(cached.warnings) && cached.fetchedAt) {
+        setFeed({ ...cached, ok: false, stale: true, error: message });
+        setSelected(cached.warnings[0] ?? null);
+      } else {
+        setFeed({ ok: false, error: message });
+        setSelected(null);
+      }
     } finally {
-      setLoading(false);
+      if (sequence === requestSequence.current) setLoading(false);
     }
   }
 
@@ -115,7 +153,10 @@ export default function MsiPage() {
   }
 
   useEffect(() => {
-    if (sourceMode === "NGA") void refreshNga(area);
+    if (sourceMode !== "NGA") { requestSequence.current++; setLoading(false); return; }
+    void refreshNga(area);
+    const timer = window.setInterval(() => void refreshNga(area), 300000);
+    return () => { window.clearInterval(timer); requestSequence.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [area, sourceMode]);
 
@@ -288,7 +329,7 @@ export default function MsiPage() {
                 <a href={NGA_URL} target="_blank" rel="noreferrer" className="mt-3 block rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/10 p-3 transition hover:bg-[#22d3ee]/15">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-black">NGA MSI</span>
-                    <span className={`h-2.5 w-2.5 rounded-full ${feed?.ok ? "bg-emerald-400" : "bg-rose-400"}`} />
+                    <span className={`h-2.5 w-2.5 rounded-full ${feed?.ok ? "bg-emerald-400" : feed?.stale ? "bg-amber-400" : "bg-rose-400"}`} />
                   </div>
                   <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">
                     Official active broadcast-warning feed. Currently displaying {area === "XII" || area === "IV" ? `NAVAREA ${area}` : area}.
@@ -309,7 +350,7 @@ export default function MsiPage() {
                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm font-bold text-slate-100 outline-none placeholder:text-slate-600 focus:border-[#c9a227]/60"
               />
               <div className="mt-3 space-y-1 text-xs font-black uppercase tracking-wider text-slate-500">
-                <div className="flex items-center justify-between"><span>Messages</span><span>{displayedCount}</span></div>
+                <div className="flex items-center justify-between"><span>Messages</span><span>{!isFelcom && !feed?.ok && !feed?.stale ? "UNAVAILABLE" : displayedCount}</span></div>
                 <div className="flex items-center justify-between"><span>Updated</span><span>{formatUtc(updatedAt)}</span></div>
               </div>
             </div>
@@ -382,6 +423,7 @@ export default function MsiPage() {
                       </span>
                     </div>
 
+                    <button type="button" className="mt-3 rounded-lg border border-white/20 px-3 py-2 text-xs font-black" onClick={() => printWarning(`FELCOM EGC ${egcSelected.sequence}`, egcSelected.body, `FELCOM 19 | Received ${formatUtc(egcSelected.receivedAt)}${egcSelected.isCancellation ? " | CANCELLATION" : ""}`)}>PRINT WARNING</button>
                     {egcSelected.isCancellation && (
                       <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs font-black uppercase tracking-wider text-amber-200">
                         Cancellation message · cancels NAVAREA {egcSelected.cancelledNavarea} {egcSelected.cancelledWarningNumber}
@@ -412,14 +454,14 @@ export default function MsiPage() {
                 </div>
                 <div className="max-h-[570px] space-y-2 overflow-y-auto pr-1">
                   {loading && <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm font-bold text-slate-400">Retrieving official warnings...</div>}
-                  {!loading && !feed?.ok && <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 p-4 text-sm font-bold text-rose-200">Feed unavailable: {feed?.error ?? "Unknown error"}</div>}
+                  {!loading && !feed?.ok && <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 p-4 text-sm font-bold text-rose-200">{feed?.stale ? `STALE CACHE ONLY • Last successful retrieval ${formatUtc(feed.fetchedAt)} • May include cancelled warnings or omit new warnings. ` : "Feed unavailable: "}{feed?.error ?? "Unknown error"}</div>}
                   {!loading && feed?.ok && warnings.length === 0 && <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm font-bold text-slate-400">No active warnings matched this area/filter.</div>}
                   {warnings.map(warning => {
                     const active = selected?.id === warning.id;
                     const preview = warning.body.replace(/\s+/g, " ").slice(0, 190);
                     return (
                       <button key={warning.id} type="button" onClick={() => setSelected(warning)} className={`w-full rounded-xl border p-3 text-left transition ${active ? "border-[#c9a227] bg-[#c9a227]/15" : "border-white/10 bg-black/15 hover:bg-white/[0.06]"}`}>
-                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">ACTIVE</span></div>
+                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{feed?.stale ? "STALE" : "ACTIVE"}</span></div>
                         <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">{preview}{warning.body.length > 190 ? "…" : ""}</p>
                       </button>
                     );
@@ -432,8 +474,9 @@ export default function MsiPage() {
                   <>
                     <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
                       <div><div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{selected.area} WARNING</div><h2 className="mt-1 text-2xl font-black">{selected.number}</h2>{selected.issueDate && <div className="mt-1 text-xs font-bold text-slate-500">ISSUED {selected.issueDate}</div>}</div>
-                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">Active on NGA source</span>
+                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">{feed?.stale ? "STALE • NOT VERIFIED ACTIVE" : "Active on NGA source"}</span>
                     </div>
+                    <button type="button" className="mt-3 rounded-lg border border-white/20 px-3 py-2 text-xs font-black" onClick={() => printWarning(`${selected.area} ${selected.number}`, selected.body, `${feed?.source || NGA_URL} | Retrieved ${formatUtc(feed?.fetchedAt)}${feed?.stale ? " | STALE - VERIFY AGAINST BROADCASTS" : ""}`)}>PRINT WARNING</button>
                     <pre className="mt-5 whitespace-pre-wrap break-words font-mono text-[13px] font-semibold leading-6 text-slate-200">{selected.body}</pre>
                   </>
                 ) : (
