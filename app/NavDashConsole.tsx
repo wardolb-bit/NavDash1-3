@@ -187,7 +187,7 @@ function HeadingRose({ heading, cog, day }: { heading: number | null; cog: numbe
   const cyan = day ? "#08758c" : "#69d6ed";
   return (
     <div className="pointer-events-none absolute bottom-8 right-3 z-[700] w-[160px] max-[1100px]:w-[132px] rounded-full" role="img" aria-label={`${value === null ? "True heading unavailable" : `True heading ${Math.round(value) % 360} degrees`}; ${course === null ? "Course over ground unavailable" : `Course over ground ${Math.round(course) % 360} degrees`}`}>
-      <svg viewBox="0 0 260 285" className="block w-full h-auto" aria-hidden="true">
+      <svg viewBox="0 0 260 291" className="block w-full h-auto" aria-hidden="true">
         <circle cx="130" cy="121" r="118" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
         <circle cx="130" cy="121" r="98" fill="none" stroke={ring} />
         {Array.from({ length: 72 }, (_, i) => {
@@ -212,10 +212,10 @@ function HeadingRose({ heading, cog, day }: { heading: number | null; cog: numbe
           <line x1="130" y1="121" x2="130" y2="15" stroke={courseColor} strokeWidth="2.5" strokeDasharray="7 4" />
           <path d="M124 23 L130 12 L136 23" fill="none" stroke={courseColor} strokeWidth="2.5" strokeLinejoin="round" />
         </g>}
-        <rect x="65" y="224" width="130" height="57" rx="8" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
+        <rect x="65" y="224" width="130" height="63" rx="8" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
         <text x="130" y="250" textAnchor="middle" fill={gold} fontSize="24" fontWeight="700">{value === null ? "---" : `${String(Math.round(value) % 360).padStart(3, "0")}° T`}</text>
         <text x="130" y="269" textAnchor="middle" fill={ink} fontSize="11" fontWeight="600">{value === null ? "HDG UNAVAILABLE" : "TRUE HEADING"}</text>
-        <text x="130" y="280" textAnchor="middle" fill={courseColor} fontSize="10" fontWeight="700">{course === null ? "COG ---" : `COG ${String(Math.round(course) % 360).padStart(3, "0")}° T`}</text>
+        <text x="130" y="283" textAnchor="middle" fill={courseColor} fontSize="13" fontWeight="700">{course === null ? "COG ---" : `COG ${String(Math.round(course) % 360).padStart(3, "0")}° T`}</text>
       </svg>
     </div>
   );
