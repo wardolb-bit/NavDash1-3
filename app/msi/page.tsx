@@ -128,14 +128,13 @@ export default function MsiPage() {
     setFeed(null);
     setSelected(null);
     setLoading(true);
-    if (!NGA_AREAS.has(targetArea)) {
-      setFeed({ ok: false, area: targetArea, error: "Independent online feed not yet connected. Showing available shipboard messages below." });
-      setLoading(false);
-      return;
-    }
     try {
       const response = await fetch(`/api/msi/nga?area=${encodeURIComponent(targetArea)}`, { cache: "no-store" });
       const data = (await response.json()) as FeedResponse;
+      if (data.stale && Array.isArray(data.warnings) && data.fetchedAt) {
+        if (sequence !== requestSequence.current) return;
+        setFeed(data); setSelected(data.warnings[0] ?? null); return;
+      }
       if (!response.ok || data.ok !== true || !Array.isArray(data.warnings) || !data.fetchedAt) throw new Error(data.error || "Invalid warning feed");
       if (sequence !== requestSequence.current) return;
       try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
@@ -220,7 +219,7 @@ export default function MsiPage() {
 
   const receiverFallback = useMemo<WarningItem[]>(() => (egcSnapshot?.messages ?? []).filter(message => normalizedArea(message.navarea || "") === area || (message.isCancellation && normalizedArea(message.cancelledNavarea || "") === area)).map(message => ({ id: "egc:" + message.id, area: areaLabel(area), number: message.warningNumber || message.sequence || "EGC", body: message.body, issueDate: message.receivedAt || undefined, authority: "FELCOM 19 RECEIVED MESSAGE", subregion: message.isCancellation ? "CANCELLATION" : "ACTIVE STATUS NOT VERIFIED" })), [egcSnapshot?.messages, area]);
   const warnings = useMemo(() => {
-    const source = feed?.ok ? feed.warnings ?? [] : [...receiverFallback, ...(feed?.warnings ?? [])];
+    const source = [...(feed?.warnings ?? []), ...receiverFallback];
     const needle = query.trim().toLowerCase();
     if (!needle) return source;
     return source.filter(warning =>
@@ -321,7 +320,7 @@ export default function MsiPage() {
               </a>
             ))}
           </div>
-          <p className="mt-3 text-xs font-semibold leading-5 text-amber-200/80">Direct official website links only. Regional messages are not imported into NavDash, searched, counted or checked against the loaded route. Check all active years and verify against shipboard broadcasts. No route clearance is implied.</p>
+          <p className="mt-3 text-xs font-semibold leading-5 text-amber-200/80">Direct official website links only. Some regional sources are imported through the online adapters; direct links alone do not imply automated coverage. Check all active years and verify against shipboard broadcasts. No route clearance is implied.</p>
         </section>
 
         <section className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
