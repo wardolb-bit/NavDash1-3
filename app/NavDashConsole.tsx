@@ -236,9 +236,12 @@ function msiBoundary(body:string,points:MsiPoint[]): MsiPoint[] | null {
 }
 function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] }) {
   const [status,setStatus]=useState("");
+  const [showList,setShowList]=useState(false);
+  const [areas,setAreas]=useState<{id:string;label:string;location:string;points:MsiPoint[]}[]>([]);
+  const fitRef=useRef<(id?:string)=>void>(()=>{});
   const [feed,setFeed]=useState<{warnings:MsiWarning[];failed:number;partial:number;receivedAt:string}|null>(null);
   useEffect(()=>{
-    if(!enabled){setFeed(null);return;}
+    if(!enabled){setFeed(null);setAreas([]);setShowList(false);return;}
     let stopped=false;
     let abort:AbortController|null=null;
     const refresh=async()=>{
@@ -270,8 +273,16 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
       try{
         const L=await import("leaflet");
         if(stopped)return;
+        const paneName="navdash-msi-warning-v1";
+        const pane=map.getPane(paneName)||map.createPane(paneName);
+        pane.style.zIndex="710";
+        const popupPaneName="navdash-msi-popup-v1";
+        const popupPane=map.getPane(popupPaneName)||map.createPane(popupPaneName);
+        popupPane.style.zIndex="770";
         const layer=L.layerGroup().addTo(map);
-        cleanup=()=>{layer.remove();};
+        const plotted:{id:string;label:string;location:string;points:MsiPoint[]}[]=[];
+        const polygonsById=new Map<string,import("leaflet").Polygon>();
+        cleanup=()=>{layer.remove();fitRef.current=()=>{};};
         const seen=new Set<string>(),legs=new Set<number>();
         let markers=0,polygons=0,review=0;
         const samples=routeGeometryPoints(route,1);
@@ -288,7 +299,11 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
           const color=/\b(?:FIRING|BOMBING|GUNNERY|RESTRICTED|MISSILE|LIVE FIRE)\b/i.test(warning.body)?"#ef4444":"#f59e0b";
           if(poly){
             polygons++;
-            L.polygon(poly,{color,weight:2,dashArray:"6 4",fillOpacity:.14}).bindPopup(popup(warning,"Parsed boundary • verify original"),{maxWidth:360}).addTo(layer);
+            const polygon=L.polygon(poly,{pane:paneName,color,weight:3,dashArray:"6 4",fillOpacity:.23}).bindPopup(popup(warning,"Parsed boundary • verify original"),{maxWidth:360,pane:popupPaneName}).addTo(layer);
+            polygonsById.set(warning.id,polygon);
+            const center=polygon.getBounds().getCenter();
+            const location=`${Math.abs(center.lat).toFixed(3)}°${center.lat<0?"S":"N"} ${Math.abs(center.lng).toFixed(3)}°${center.lng<0?"W":"E"}`;
+            plotted.push({id:warning.id,label:warning.area+" "+warning.number,location,points:poly});
             for(let i=1;i<samples.length;i++){
               const a:MsiPoint=[samples[i-1].lat,samples[i-1].lon],b:MsiPoint=[samples[i].lat,samples[i].lon];
               if(Math.abs(a[1]-b[1])>=180||Math.abs(a[0])>=85||Math.abs(b[0])>=85)continue;
@@ -297,22 +312,29 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
           }else{
             review++;
             for(const point of points){
-              L.circleMarker(point,{radius:6,color,weight:2,fillOpacity:.4}).bindPopup(popup(warning,"Coordinate reference only • boundary unverified"),{maxWidth:360}).addTo(layer);markers++;
+              L.circleMarker(point,{pane:paneName,radius:6,color,weight:2,fillOpacity:.4}).bindPopup(popup(warning,"Coordinate reference only • boundary unverified"),{maxWidth:360,pane:popupPaneName}).addTo(layer);markers++;
             }
           }
         }
         for(const leg of legs){
           const path=samples.filter((p,i)=>p.legIndex===leg||(i+1<samples.length&&samples[i+1].legIndex===leg)).map(p=>[p.lat,p.lon] as MsiPoint);
-          if(path.length>1)L.polyline(path,{color:"#ef4444",weight:5,opacity:.85,dashArray:"8 6"}).bindTooltip("Potential MSI intersection: leg "+leg+" • verify original warning").addTo(layer);
+          if(path.length>1)L.polyline(path,{pane:paneName,color:"#ef4444",weight:5,opacity:.85,dashArray:"8 6"}).bindTooltip("Potential MSI intersection: leg "+leg+" • verify original warning").addTo(layer);
         }
+        fitRef.current=(id?:string)=>{
+          const points=id?plotted.find(item=>item.id===id)?.points??[]:plotted.flatMap(item=>item.points);
+          if(!points.length)return;
+          map.fitBounds(L.latLngBounds(points),{padding:[65,65],maxZoom:12,animate:false});
+          if(id)polygonsById.get(id)?.openPopup();
+        };
+        setAreas(plotted);
         setStatus("MSI • "+polygons+" parsed areas • "+markers+" references • "+review+" warnings need geometry review • "+legs.size+" potential leg conflicts • "+feed.failed+"/"+MSI_AREAS.length+" feeds failed • "+feed.partial+" partial • "+feed.receivedAt.slice(11,16)+" UTC • NOT route clearance");
-      }catch{if(!stopped)setStatus("MSI map unavailable • verify broadcasts");}
+      }catch{if(!stopped){setAreas([]);setStatus("MSI map unavailable • verify broadcasts");}}
     };
     void draw();
     return()=>{stopped=true;if(timer!==undefined)window.clearTimeout(timer);cleanup();};
   },[enabled,feed,route]);
   if(!enabled)return null;
-  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>Online sources only; not all NAVAREAs covered. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div></div>;
+  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>Online sources only; not all NAVAREAs covered. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div><div className="mt-1 flex gap-2"><button type="button" disabled={!areas.length} onClick={()=>fitRef.current()} className="border border-amber-400/60 px-2 py-1 disabled:opacity-40">MSI FIT</button><button type="button" aria-expanded={showList} onClick={()=>setShowList(v=>!v)} className="border border-amber-400/60 px-2 py-1">{showList?"HIDE":"SHOW"} AREAS ({areas.length})</button></div>{showList&&<div className="mt-1 max-h-40 overflow-auto">{areas.length?areas.map(item=><button key={item.id} type="button" onClick={()=>fitRef.current(item.id)} className="block w-full border-t border-amber-400/20 px-2 py-1 text-left hover:bg-white/10">{item.label} · {item.location} ↗</button>):<div className="p-1">No polygons plotted. Coverage may be unavailable.</div>}</div>}</div>;
 }
 
 function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
