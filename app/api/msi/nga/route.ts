@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { NAVDASH_DATA_API, navDashDataHeaders } from "../../../../lib/navdashDataApi";
+
+const TABLE = `${NAVDASH_DATA_API}/navdash_msi_source_snapshots`;
+const ALLOWED = new Set("I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX XXI HYDROPAC HYDROLANT".split(" "));
+const NGA = new Set(["IV","XII","HYDROPAC","HYDROLANT"]);
 export const dynamic = "force-dynamic";
 
 const SOURCE_BASE = "https://msi.nga.mil/api/publications/broadcast-warn";
@@ -77,15 +82,17 @@ function extractWarnings(data: unknown): Record<string, unknown>[] {
   return [];
 }
 
-export async function GET(request: NextRequest) {
+async function retrieve(request: NextRequest) {
   try {
     const area = (request.nextUrl.searchParams.get("area") || "XII").trim().toUpperCase();
     if (REGIONAL[area]) return await regional(area);
+    if (!NGA.has(area)) return NextResponse.json({ok:false,area,source:"https://iho.int/en/navigation-warnings-on-the-web",error:"Official online adapter not connected; use shipboard MSI and coordinator website."},{status:503});
     const ngaArea = normalizeArea(area);
     const sourceUrl = `${SOURCE_BASE}?output=json&status=active&navArea=${encodeURIComponent(ngaArea)}`;
 
     const response = await fetch(sourceUrl, {
       cache: "no-store",
+      signal: AbortSignal.timeout(15000),
       headers: {
         Accept: "application/json",
         "User-Agent": "Mozilla/5.0 NavDash/1.3 MSI supplemental display",
@@ -101,6 +108,7 @@ export async function GET(request: NextRequest) {
 
     const data = await response.json();
     const rawWarnings = extractWarnings(data);
+    if (!rawWarnings.length) throw new Error("NGA returned no recognizable warning records; coverage unverified");
 
     const warnings = rawWarnings
       .map((warning) => {
@@ -120,6 +128,7 @@ export async function GET(request: NextRequest) {
       })
       .filter((warning) => warning.body.length > 0);
 
+    if (!warnings.length) throw new Error("NGA returned no recognizable warning text");
     return NextResponse.json({
       ok: true,
       source: sourceUrl,
@@ -137,4 +146,27 @@ export async function GET(request: NextRequest) {
       { status: 502 }
     );
   }
+}
+
+export async function GET(request: NextRequest) {
+  const area = (request.nextUrl.searchParams.get("area") || "XII").trim().toUpperCase();
+  if (!ALLOWED.has(area)) return NextResponse.json({ok:false,error:"Unknown NAVAREA"},{status:400});
+  const response = await retrieve(request);
+  const data = await response.json();
+  if (response.ok && data.ok && Array.isArray(data.warnings) && data.fetchedAt) {
+    try {
+      const saved = await fetch(TABLE,{method:"POST",headers:navDashDataHeaders({Prefer:"resolution=merge-duplicates,return=minimal"}),body:JSON.stringify({area,fetched_at:data.fetchedAt,payload:data}),cache:"no-store",signal:AbortSignal.timeout(4000)});
+      return NextResponse.json({...data,persisted:saved.ok},{headers:{"Cache-Control":"no-store"}});
+    } catch { return NextResponse.json({...data,persisted:false}); }
+  }
+  try {
+    const cached = await fetch(TABLE+"?area=eq."+encodeURIComponent(area)+"&select=payload&limit=1",{headers:navDashDataHeaders(),cache:"no-store",signal:AbortSignal.timeout(4000)});
+    if(cached.ok){
+      const rows = await cached.json();
+      const last = rows[0]?.payload;
+      if(last?.ok && last.area===area && Array.isArray(last.warnings) && last.fetchedAt)
+        return NextResponse.json({...last,ok:false,stale:true,partial:true,error:data.error||"Source unavailable",persisted:true},{headers:{"Cache-Control":"no-store"}});
+    }
+  } catch {}
+  return NextResponse.json({...data,area},{status:response.status});
 }
