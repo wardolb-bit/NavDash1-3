@@ -3,7 +3,7 @@
 import { ClockButton, useClock, utc, type Clock } from "../components/BridgeClock";
 import Link from "next/link";
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
-import { getAisWebSocketUrl } from "../lib/aisWebSocket";
+import { getAisWebSocketUrl, getEgcWebSocketUrl } from "../lib/aisWebSocket";
 import { calculateNavigationSolution, logicalRouteLegIndex } from "../lib/navigationSolution";
 import { useBridgeTheme } from "../lib/useBridgeTheme";
 import { BridgeWaypointEtaList } from "../components/BridgeWaypointEtaList";
@@ -178,7 +178,7 @@ function mapInstance() {
 }
 
 
-type MsiWarning = { id: string; area: string; number: string; body: string };
+type MsiWarning = { id: string; area: string; number: string; body: string; provenance?: string };
 type MsiPoint = [number, number];
 const MSI_AREAS = ["XI","XII","XIV","XVII","XVIII","HYDROPAC","IV","HYDROLANT"];
 function msiCoordinates(text: string): MsiPoint[] {
@@ -237,6 +237,29 @@ function msiBoundary(body:string,points:MsiPoint[]): MsiPoint[] | null {
 function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] }) {
   const [status,setStatus]=useState("");
   const [showList,setShowList]=useState(false);
+  const [received,setReceived]=useState<MsiWarning[]>([]);
+  const [receiverStatus,setReceiverStatus]=useState("OFFLINE");
+  useEffect(()=>{
+    if(!enabled){setReceived([]);setReceiverStatus("OFFLINE");return;}
+    let stopped=false, timer:number|undefined, ws:WebSocket|undefined;
+    const connect=()=>{
+      if(stopped)return;
+      try{ws=new WebSocket(getEgcWebSocketUrl());}catch{setReceiverStatus("OFFLINE");timer=window.setTimeout(connect,5000);return;}
+      ws.onopen=()=>{setReceiverStatus("CONNECTED");ws?.send(JSON.stringify({type:"egc-refresh"}));};
+      ws.onerror=()=>setReceiverStatus("ERROR");
+      ws.onclose=()=>{if(!stopped){setReceiverStatus("OFFLINE • last received retained");timer=window.setTimeout(connect,5000);}};
+      ws.onmessage=event=>{try{
+        const data=JSON.parse(String(event.data));
+        if(data.type!=="egc-snapshot"||!Array.isArray(data.messages))return;
+        setReceiverStatus(data.lastError?"RECEIVER ERROR • unverified":"SNAPSHOT • active status unverified");
+        const normalized=(v:unknown)=>String(v??"").trim().toUpperCase().replace(/^NAVAREA\s*/,"");
+        const key=(a:unknown,n:unknown)=>normalized(a)+":"+String(n??"").trim().replace(/^0+/,"").replace(/\/20(\d{2})$/,"/$1");
+        const cancelled=new Set(data.messages.filter((m:any)=>m?.isCancellation&&m.cancelledNavarea&&m.cancelledWarningNumber).map((m:any)=>key(m.cancelledNavarea,m.cancelledWarningNumber)));
+        setReceived(data.messages.filter((m:any)=>m&&typeof m.body==="string"&&m.body.trim()&&!m.isCancellation&&!cancelled.has(key(m.navarea,m.warningNumber))).map((m:any)=>({id:"egc:"+String(m.id),area:"NAVAREA "+(normalized(m.navarea)||"UNKNOWN"),number:String(m.warningNumber||m.sequence||"EGC"),body:m.body,provenance:"FELCOM received • active status unverified"})));
+      }catch{}};
+    };
+    connect();return()=>{stopped=true;if(timer!==undefined)window.clearTimeout(timer);ws?.close();};
+  },[enabled]);
   const [areas,setAreas]=useState<{id:string;label:string;location:string;points:MsiPoint[]}[]>([]);
   const fitRef=useRef<(id?:string)=>void>(()=>{});
   const [feed,setFeed]=useState<{warnings:MsiWarning[];failed:number;partial:number;receivedAt:string}|null>(null);
@@ -249,21 +272,29 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
       const controller=new AbortController();abort=controller;
       setStatus("MSI refreshing • previous display may be stale");
       const results=await Promise.allSettled(MSI_AREAS.map(async area=>{
-        const response=await fetch("/api/msi/nga?area="+area,{cache:"no-store",signal:controller.signal});
-        const data=await response.json();
-        if(!response.ok||data.ok!==true||!Array.isArray(data.warnings))throw new Error(area);
-        return {warnings:data.warnings as MsiWarning[],partial:!!data.partial};
+        const key="navdash-msi-last-good-v1:"+area;
+        try{
+          const response=await fetch("/api/msi/nga?area="+area,{cache:"no-store",signal:controller.signal});
+          const data=await response.json();
+          if(!response.ok||data.ok!==true||!Array.isArray(data.warnings))throw new Error(area);
+          try{localStorage.setItem(key,JSON.stringify(data));}catch{}
+          return {warnings:(data.warnings as MsiWarning[]).map(w=>({...w,provenance:(data.partial?"Partial online copy":"Online copy")+" • "+String(data.fetchedAt||"time unknown")})),partial:!!data.partial,stale:false};
+        }catch(error){
+          if(controller.signal.aborted)throw error;
+          try{const data=JSON.parse(localStorage.getItem(key)||"null");if(data?.ok&&data.area===area&&Array.isArray(data.warnings)&&data.fetchedAt)return {warnings:(data.warnings as MsiWarning[]).map(w=>({...w,provenance:"STALE CACHE • "+data.fetchedAt+" • active status unverified"})),partial:true,stale:true};}catch{}
+          throw error;
+        }
       }));
       if(stopped||controller.signal.aborted)return;
       const good=results.flatMap(r=>r.status==="fulfilled"?[r.value]:[]);
-      setFeed({warnings:good.flatMap(r=>r.warnings),failed:results.length-good.length,partial:good.filter(r=>r.partial).length,receivedAt:new Date().toISOString()});
+      setFeed({warnings:good.flatMap(r=>r.warnings),failed:results.length-good.length+good.filter(r=>r.stale).length,partial:good.filter(r=>r.partial).length,receivedAt:new Date().toISOString()});
     };
     void refresh();
     const interval=window.setInterval(()=>void refresh(),300000);
     return()=>{stopped=true;abort?.abort();window.clearInterval(interval);};
   },[enabled]);
   useEffect(()=>{
-    if(!enabled||!feed)return;
+    if(!enabled)return;
     let stopped=false;
     let timer:number|undefined;
     let cleanup=()=>{};
@@ -281,18 +312,18 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
         popupPane.style.zIndex="770";
         const layer=L.layerGroup().addTo(map);
         const plotted:{id:string;label:string;location:string;points:MsiPoint[]}[]=[];
-        const polygonsById=new Map<string,import("leaflet").Polygon>();
+        const polygonsById=new Map<string,import("leaflet").Path>();
         cleanup=()=>{layer.remove();fitRef.current=()=>{};};
         const seen=new Set<string>(),legs=new Set<number>();
         let markers=0,polygons=0,review=0;
         const samples=routeGeometryPoints(route,1);
         const popup=(warning:MsiWarning,label:string)=>{
           const node=document.createElement("div"),title=document.createElement("strong"),body=document.createElement("pre");
-          title.textContent=warning.area+" "+warning.number+" • "+label;
+          title.textContent=warning.area+" "+warning.number+" • "+label+" • "+(warning.provenance||"Active status unverified");
           body.style.cssText="white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px";
           body.textContent=warning.body;node.append(title,body);return node;
         };
-        for(const warning of feed.warnings){
+        for(const warning of [...(feed?.warnings??[]),...received]){
           if(!warning.body||seen.has(warning.id))continue;seen.add(warning.id);
           const points=msiCoordinates(warning.body);
           const poly=msiBoundary(warning.body,points);
@@ -312,8 +343,9 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
           }else{
             review++;
             for(const point of points){
-              L.circleMarker(point,{pane:paneName,radius:6,color,weight:2,fillOpacity:.4}).bindPopup(popup(warning,"Coordinate reference only • boundary unverified"),{maxWidth:360,pane:popupPaneName}).addTo(layer);markers++;
+              const marker=L.circleMarker(point,{pane:paneName,radius:7,color,weight:2,fillOpacity:.5}).bindPopup(popup(warning,"Coordinate reference only • boundary unverified"),{maxWidth:360,pane:popupPaneName}).addTo(layer);if(!polygonsById.has(warning.id))polygonsById.set(warning.id,marker);markers++;
             }
+            if(points.length)plotted.push({id:warning.id,label:warning.area+" "+warning.number+" • reference",location:points.length+" coordinate(s)",points});
           }
         }
         for(const leg of legs){
@@ -327,14 +359,14 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
           if(id)polygonsById.get(id)?.openPopup();
         };
         setAreas(plotted);
-        setStatus("MSI • "+polygons+" parsed areas • "+markers+" references • "+review+" warnings need geometry review • "+legs.size+" potential leg conflicts • "+feed.failed+"/"+MSI_AREAS.length+" feeds failed • "+feed.partial+" partial • "+feed.receivedAt.slice(11,16)+" UTC • NOT route clearance");
+        setStatus("MSI • "+polygons+" parsed areas • "+markers+" references • "+review+" warnings need geometry review • "+legs.size+" potential leg conflicts • "+(feed?.failed??MSI_AREAS.length)+"/"+MSI_AREAS.length+" online feeds unavailable • "+(feed?.partial??0)+" partial/stale • "+(feed?.receivedAt.slice(11,16)??"--:--")+" UTC • NOT route clearance");
       }catch{if(!stopped){setAreas([]);setStatus("MSI map unavailable • verify broadcasts");}}
     };
     void draw();
     return()=>{stopped=true;if(timer!==undefined)window.clearTimeout(timer);cleanup();};
-  },[enabled,feed,route]);
+  },[enabled,feed,route,received]);
   if(!enabled)return null;
-  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>Online sources only; not all NAVAREAs covered. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div><div className="mt-1 flex gap-2"><button type="button" disabled={!areas.length} onClick={()=>fitRef.current()} className="border border-amber-400/60 px-2 py-1 disabled:opacity-40">MSI FIT</button><button type="button" aria-expanded={showList} onClick={()=>setShowList(v=>!v)} className="border border-amber-400/60 px-2 py-1">{showList?"HIDE":"SHOW"} AREAS ({areas.length})</button></div>{showList&&<div className="mt-1 max-h-40 overflow-auto">{areas.length?areas.map(item=><button key={item.id} type="button" onClick={()=>fitRef.current(item.id)} className="block w-full border-t border-amber-400/20 px-2 py-1 text-left hover:bg-white/10">{item.label} · {item.location} ↗</button>):<div className="p-1">No polygons plotted. Coverage may be unavailable.</div>}</div>}</div>;
+  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>FELCOM: {receiverStatus}. Online coverage incomplete. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div><div className="mt-1 flex gap-2"><button type="button" disabled={!areas.length} onClick={()=>fitRef.current()} className="border border-amber-400/60 px-2 py-1 disabled:opacity-40">MSI FIT</button><button type="button" aria-expanded={showList} onClick={()=>setShowList(v=>!v)} className="border border-amber-400/60 px-2 py-1">{showList?"HIDE":"SHOW"} OBJECTS ({areas.length})</button></div>{showList&&<div className="mt-1 max-h-40 overflow-auto">{areas.length?areas.map(item=><button key={item.id} type="button" onClick={()=>fitRef.current(item.id)} className="block w-full border-t border-amber-400/20 px-2 py-1 text-left hover:bg-white/10">{item.label} · {item.location} ↗</button>):<div className="p-1">No geographic objects plotted. Coverage may be unavailable.</div>}</div>}</div>;
 }
 
 function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
