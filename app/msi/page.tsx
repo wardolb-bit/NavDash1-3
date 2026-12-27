@@ -54,6 +54,12 @@ type EgcSnapshot = {
 const NGA_URL = "https://msi.nga.mil/NavWarnings";
 const IHO_URL = "https://iho.int/en/navigation-warnings-on-the-web";
 const MNZ_URL = "https://www.maritimenz.govt.nz/navigational-warnings/";
+const REGIONAL_SOURCES = [
+  { label: "NAVAREA XI", authority: "Japan Coast Guard", href: "https://www1.kaiho.mlit.go.jp/TUHO/keiho/navarea11_en.html", detail: "Offshore regional warnings in English." },
+  { label: "JAPAN NAVTEX", authority: "Japan Coast Guard", href: "https://www1.kaiho.mlit.go.jp/TUHO/keiho/navtex_en.html", detail: "Coastal broadcast warnings in English." },
+  { label: "JAPAN LOCAL WARNINGS", authority: "Japan Coast Guard", href: "https://www1.kaiho.mlit.go.jp/TUHO/keiho/local_nw_en.html", detail: "Regional coast guard and port warnings." },
+  { label: "KOREA WARNINGS", authority: "Korea Hydrographic and Oceanographic Agency", href: "https://www.khoa.go.kr/nwb", detail: "Official Korean navigational warning board; availability not verified." },
+] as const;
 const AREAS = ["XII", "HYDROPAC", "IV", "HYDROLANT"] as const;
 type Area = (typeof AREAS)[number];
 type SourceMode = "FELCOM" | "NGA";
@@ -191,7 +197,7 @@ export default function MsiPage() {
               <div className="text-xs font-black uppercase tracking-[0.18em] text-[#c9a227]">GMDSS SUPPORT</div>
               <h1 className="mt-1 text-2xl font-black uppercase tracking-tight md:text-3xl">EGC / Maritime Safety Information</h1>
               <p className="mt-2 max-w-4xl text-sm font-semibold text-slate-400">
-                Live shipboard FELCOM 19 EGC messages with supplemental official NGA navigational warnings.
+                Live shipboard FELCOM 19 EGC messages, supplemental official NGA navigational warnings and regional government source links.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -244,6 +250,20 @@ export default function MsiPage() {
               NAVAREA XIV ↗
             </a>
           </div>
+        </section>
+
+        <section className="rounded-2xl border border-white/10 bg-white/[0.045] p-4">
+          <div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">WESTERN PACIFIC • OFFICIAL REGIONAL SOURCES</div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {REGIONAL_SOURCES.map(source => (
+              <a key={source.label} href={source.href} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-black/15 p-3 transition hover:border-[#c9a227]/60 hover:bg-white/[0.06]">
+                <div className="text-sm font-black text-slate-100">{source.label} ↗</div>
+                <div className="mt-1 text-xs font-bold text-[#c9a227]">{source.authority}</div>
+                <p className="mt-1 text-xs text-slate-400">{source.detail}</p>
+              </a>
+            ))}
+          </div>
+          <p className="mt-3 text-xs font-semibold leading-5 text-amber-200/80">Direct official website links only. Regional messages are not imported into NavDash, searched, counted or checked against the loaded route. Check all active years and verify against shipboard broadcasts. No route clearance is implied.</p>
         </section>
 
         <section className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
