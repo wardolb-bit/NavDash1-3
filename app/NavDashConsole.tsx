@@ -88,7 +88,7 @@ function decodeOwnShip(sentence: string): OwnShip | null {
       lat,
       lon,
       sog: sogRaw === 1023 ? 0 : sogRaw / 10,
-      cog: cogRaw === 3600 ? 0 : cogRaw / 10,
+      cog: cogRaw / 10,
       heading: headingRaw === 511 ? null : headingRaw,
       lastSeen: Date.now(),
     };
@@ -176,15 +176,17 @@ function mapInstance() {
   return null;
 }
 
-function HeadingRose({ heading, day }: { heading: number | null; day: boolean }) {
+function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
   const valid = heading !== null && Number.isFinite(heading) && heading >= 0 && heading < 360;
   const value = valid ? heading : null;
+  const course = cog !== null && Number.isFinite(cog) && cog >= 0 && cog < 360 ? cog : null;
+  const courseColor = day ? "#16723d" : "#55c991";
   const ink = day ? "#40566a" : "#a0b1bf";
   const ring = day ? "#a4b3bf" : "#344957";
   const gold = day ? "#805b16" : "#e6bb6e";
   const cyan = day ? "#08758c" : "#69d6ed";
   return (
-    <div className="pointer-events-none absolute bottom-8 right-3 z-[700] w-[160px] max-[1100px]:w-[132px] rounded-full" role="img" aria-label={value === null ? "True heading unavailable" : `True heading ${Math.round(value) % 360} degrees`}>
+    <div className="pointer-events-none absolute bottom-8 right-3 z-[700] w-[160px] max-[1100px]:w-[132px] rounded-full" role="img" aria-label={`${value === null ? "True heading unavailable" : `True heading ${Math.round(value) % 360} degrees`}; ${course === null ? "Course over ground unavailable" : `Course over ground ${Math.round(course) % 360} degrees`}`}>
       <svg viewBox="0 0 260 285" className="block w-full h-auto" aria-hidden="true">
         <circle cx="130" cy="121" r="118" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
         <circle cx="130" cy="121" r="98" fill="none" stroke={ring} />
@@ -206,9 +208,14 @@ function HeadingRose({ heading, day }: { heading: number | null; day: boolean })
           <circle cx="111" cy="114" r="2.5" fill="#ef6666" />
           <circle cx="149" cy="114" r="2.5" fill="#55c991" />
         </g>}
+        {course !== null && <g transform={`rotate(${course} 130 121)`}>
+          <line x1="130" y1="121" x2="130" y2="15" stroke={courseColor} strokeWidth="2.5" strokeDasharray="7 4" />
+          <path d="M124 23 L130 12 L136 23" fill="none" stroke={courseColor} strokeWidth="2.5" strokeLinejoin="round" />
+        </g>}
         <rect x="65" y="224" width="130" height="57" rx="8" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring} />
         <text x="130" y="250" textAnchor="middle" fill={gold} fontSize="24" fontWeight="700">{value === null ? "---" : `${String(Math.round(value) % 360).padStart(3, "0")}° T`}</text>
         <text x="130" y="269" textAnchor="middle" fill={ink} fontSize="11" fontWeight="600">{value === null ? "HDG UNAVAILABLE" : "TRUE HEADING"}</text>
+        <text x="130" y="280" textAnchor="middle" fill={courseColor} fontSize="10" fontWeight="700">{course === null ? "COG ---" : `COG ${String(Math.round(course) % 360).padStart(3, "0")}° T`}</text>
       </svg>
     </div>
   );
@@ -534,7 +541,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               <button onClick={() => setAisOn((v) => !v)} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${aisOn ? "border-cyan-400/60 text-cyan-400" : control}`}>AIS {aisOn ? "ON" : "OFF"}</button>
             </div>
             <div id="v12-map" className="relative h-[calc(100vh-122px)] min-h-[650px] w-full overflow-hidden bg-[#0a141d] max-[900px]:min-h-[420px]" />
-            {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} />}
+            {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} cog={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.cog ?? null : null} />}
             {bridgeLayout && <WeatherInstrument day={day} ship={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip : null} />}
           </section>
 
@@ -569,7 +576,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               )}
               <div className="bc2-pos border-b border-white/10 p-3.5"><label className="block text-[8px] font-black tracking-[.16em] text-slate-500">OWN SHIP</label><strong id="bc2-lat" className="mt-1 block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LAT ${ddm(ownShip.lat, true)}` : "--"}</strong><strong id="bc2-lon" className="block whitespace-nowrap text-[23px] font-black text-cyan-400">{ownShip ? `LON ${ddm(ownShip.lon, false)}` : "--"}</strong></div>
               <div className="bc2-big-grid grid grid-cols-2 border-b border-white/10">
-                <div className="border-b border-r border-white/10 p-3"><label>COG</label><strong id="bc2-cog">{ownShip ? `${ownShip.cog.toFixed(1)}°` : "--"}</strong></div>
+                <div className="border-b border-r border-white/10 p-3"><label>COG</label><strong id="bc2-cog">{ownShip && ownShip.cog >= 0 && ownShip.cog < 360 ? `${ownShip.cog.toFixed(1)}°` : "--"}</strong></div>
                 <div className="border-b border-white/10 p-3"><label>SOG</label><strong id="bc2-sog">{ownShip ? `${ownShip.sog.toFixed(1)} KT` : "--"}</strong></div>
                 <div className="border-r border-white/10 p-3"><label>HDG</label><strong id="bc2-hdg">{ownShip?.heading == null ? "--" : `${ownShip.heading.toFixed(0)}°`}</strong></div>
                 {!bridgeLayout && <div className="p-3"><label>XTE</label><strong id="bc2-xte">{xte}</strong></div>}
