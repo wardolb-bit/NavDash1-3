@@ -4,6 +4,52 @@ export const dynamic = "force-dynamic";
 
 const SOURCE_BASE = "https://msi.nga.mil/api/publications/broadcast-warn";
 
+
+const REGIONAL: Record<string, {url:string; authority:string}> = {
+  XI: {url:"https://www1.kaiho.mlit.go.jp/TUHO/keiho/navarea11_en.html",authority:"Japan Coast Guard"},
+  XIV: {url:"https://www.maritimenz.govt.nz/navigational-warnings/",authority:"Maritime New Zealand"},
+  XVII: {url:"https://nis.ccg-gcc.gc.ca/public/rest/messages/en/search-navareas?onlyInForce=true&maxHits=100&navareas=2&page=1",authority:"Canadian Coast Guard"},
+  XVIII: {url:"https://nis.ccg-gcc.gc.ca/public/rest/messages/en/search-navareas?onlyInForce=true&maxHits=100&navareas=4&page=1",authority:"Canadian Coast Guard"},
+};
+function plainHtml(html: string) {
+  return html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,"")
+    .replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6]|pre)>/gi,"\n")
+    .replace(/<[^>]*>/g,"").replace(/&nbsp;|&#160;/gi," ")
+    .replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">")
+    .replace(/&#(\d+);/g,(_,n)=>{const x=Number(n);return x>=0&&x<=65535?String.fromCharCode(x):"";})
+    .replace(/&quot;/g,'"').replace(/&apos;|&#39;/g,"'").replace(/\r/g,"");
+}
+async function regional(area: string) {
+  const {url,authority}=REGIONAL[area];
+  const response=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(20000),headers:{Accept:"text/html","User-Agent":"NavDash MSI supplemental reader"}});
+  if(!response.ok) throw new Error(authority+" returned HTTP "+response.status);
+  const html=await response.text();
+  const text=plainHtml(html);
+  // Import only individually delimited broadcast messages, never navigation links or in-force number lists as full warnings.
+  const pattern=area==="XI"?/\bNAVAREA\s+XI\s+(?:NO\.\s*)?(\d{2}-\d{3,5}|\d{1,5}\/\d{2,4})\b[\s\S]*?\bNNNN\b/gi:
+    area==="XIV"?/\bNAVAREA\s+XIV\s+WARNING\s+(\d{1,5}\/\d{2,4})\b[\s\S]*?\bNNNN\b/gi:
+    null;
+  const warnings=[];
+  if(pattern) {
+    for(const m of text.matchAll(pattern)) {
+      const body=m[0].trim();
+      if(body.length<35||body.length>30000||/\bNAVAREA\s+(?:XI|XIV)\s+(?:WARNING\s+|NO\.\s*)?(?:\d{2}-\d{3,5}|\d{1,5}\/\d{2,4})\b/i.test(body.slice(body.indexOf(m[1])+m[1].length).split(/\n/).filter(line=>!/\bCANCEL\b/i.test(line)).join("\n"))) continue;
+      warnings.push({id:area+"-"+m[1],area:"NAVAREA "+area,number:m[1],body,authority});
+    }
+  } else {
+    for(const row of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells=Array.from(row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi),m=>plainHtml(m[1]).trim());
+      if(cells.length<6)continue;
+      const id=cells[0].match(new RegExp("^NAVAREA\\s+"+area+"\\s+(\\d+/\\d{4})\\b","i"));
+      const body=cells.slice(5).join("\n").trim();
+      if(id&&body.length>=20)warnings.push({id:area+"-"+id[1],area:"NAVAREA "+area,number:id[1],body,issueDate:cells[1],authority});
+    }
+  }
+  const unique=Array.from(new Map(warnings.map(w=>[w.id,w])).values());
+  if(!unique.length)throw new Error(authority+": no recognizable complete warning messages; coverage unavailable, not zero warnings");
+  return NextResponse.json({ok:true,partial:true,source:url,area,fetchedAt:new Date().toISOString(),warnings:unique});
+}
+
 function normalizeYear(value: unknown) {
   const text = String(value ?? "").trim();
   return text.length === 4 ? text.slice(-2) : text;
@@ -34,6 +80,7 @@ function extractWarnings(data: unknown): Record<string, unknown>[] {
 export async function GET(request: NextRequest) {
   try {
     const area = (request.nextUrl.searchParams.get("area") || "XII").trim().toUpperCase();
+    if (REGIONAL[area]) return await regional(area);
     const ngaArea = normalizeArea(area);
     const sourceUrl = `${SOURCE_BASE}?output=json&status=active&navArea=${encodeURIComponent(ngaArea)}`;
 
