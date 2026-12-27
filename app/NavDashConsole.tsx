@@ -180,9 +180,9 @@ function mapInstance() {
 
 type MsiWarning = { id: string; area: string; number: string; body: string; provenance?: string };
 type MsiPoint = [number, number];
-const MSI_AREAS = ["XI","XII","XIV","XVII","XVIII","HYDROPAC","IV","HYDROLANT"];
+const MSI_AREAS = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX","XXI","HYDROPAC","HYDROLANT"];
 function msiCoordinates(text: string): MsiPoint[] {
-  const pattern = /(\d{1,2})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([NS])[\s,;/]+(\d{1,3})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([EW])/gi;
+  const pattern = /(?<![\d.])(\d{1,2})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([NS])[\s,;/]+(\d{1,3})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([EW])/gi;
   const points: MsiPoint[] = [];
   for (const m of text.matchAll(pattern)) {
     const lat = (Number(m[1]) + Number(m[2])/60)*(m[3].toUpperCase()==="S"?-1:1);
@@ -237,6 +237,10 @@ function msiBoundary(body:string,points:MsiPoint[]): MsiPoint[] | null {
 function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] }) {
   const [status,setStatus]=useState("");
   const [showList,setShowList]=useState(false);
+  const [manual,setManual]=useState<MsiWarning[]>([]);
+  const [manualText,setManualText]=useState("");
+  useEffect(()=>{try{const data=JSON.parse(localStorage.getItem("navdash-msi-manual-v1")||"[]");if(Array.isArray(data))setManual(data.filter(w=>typeof w?.body==="string"&&typeof w?.id==="string"));}catch{}},[]);
+  const saveManual=(items:MsiWarning[])=>{setManual(items);try{localStorage.setItem("navdash-msi-manual-v1",JSON.stringify(items));}catch{}};
   const [received,setReceived]=useState<MsiWarning[]>([]);
   const [receiverStatus,setReceiverStatus]=useState("OFFLINE");
   useEffect(()=>{
@@ -276,6 +280,7 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
         try{
           const response=await fetch("/api/msi/nga?area="+area,{cache:"no-store",signal:controller.signal});
           const data=await response.json();
+          if(data.stale&&Array.isArray(data.warnings)&&data.fetchedAt)return {warnings:(data.warnings as MsiWarning[]).map(w=>({...w,provenance:"STALE SHARED CACHE • "+data.fetchedAt+" • active status unverified"})),partial:true,stale:true};
           if(!response.ok||data.ok!==true||!Array.isArray(data.warnings))throw new Error(area);
           try{localStorage.setItem(key,JSON.stringify(data));}catch{}
           return {warnings:(data.warnings as MsiWarning[]).map(w=>({...w,provenance:(data.partial?"Partial online copy":"Online copy")+" • "+String(data.fetchedAt||"time unknown")})),partial:!!data.partial,stale:false};
@@ -323,7 +328,7 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
           body.style.cssText="white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px";
           body.textContent=warning.body;node.append(title,body);return node;
         };
-        for(const warning of [...(feed?.warnings??[]),...received]){
+        for(const warning of [...(feed?.warnings??[]),...received,...manual]){
           if(!warning.body||seen.has(warning.id))continue;seen.add(warning.id);
           const points=msiCoordinates(warning.body);
           const poly=msiBoundary(warning.body,points);
@@ -364,9 +369,9 @@ function MsiOverlay({ enabled, route }: { enabled: boolean; route: Waypoint[] })
     };
     void draw();
     return()=>{stopped=true;if(timer!==undefined)window.clearTimeout(timer);cleanup();};
-  },[enabled,feed,route,received]);
+  },[enabled,feed,route,received,manual]);
   if(!enabled)return null;
-  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><div>FELCOM: {receiverStatus}. Online coverage incomplete. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div><div className="mt-1 flex gap-2"><button type="button" disabled={!areas.length} onClick={()=>fitRef.current()} className="border border-amber-400/60 px-2 py-1 disabled:opacity-40">MSI FIT</button><button type="button" aria-expanded={showList} onClick={()=>setShowList(v=>!v)} className="border border-amber-400/60 px-2 py-1">{showList?"HIDE":"SHOW"} OBJECTS ({areas.length})</button></div>{showList&&<div className="mt-1 max-h-40 overflow-auto">{areas.length?areas.map(item=><button key={item.id} type="button" onClick={()=>fitRef.current(item.id)} className="block w-full border-t border-amber-400/20 px-2 py-1 text-left hover:bg-white/10">{item.label} · {item.location} ↗</button>):<div className="p-1">No geographic objects plotted. Coverage may be unavailable.</div>}</div>}</div>;
+  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status||"MSI loading"} <Link href="/msi" className="underline">Open MSI</Link><details className="mt-1"><summary>MANUAL MSI ({manual.length})</summary><textarea className="mt-1 w-full bg-slate-900 text-white" rows={3} value={manualText} onChange={e=>setManualText(e.target.value)} placeholder="Paste original warning including coordinates"/><button type="button" disabled={!manualText.trim()} onClick={()=>{saveManual([...manual,{id:"manual:"+crypto.randomUUID(),area:"MANUAL",number:new Date().toISOString().slice(0,16),body:manualText.trim(),provenance:"Manual entry • validity unverified"}]);setManualText("");}}>ADD WARNING</button>{manual.map(w=><div key={w.id}>{w.number} <button type="button" onClick={()=>saveManual(manual.filter(x=>x.id!==w.id))}>REMOVE</button></div>)}</details><div>FELCOM: {receiverStatus}. Online coverage incomplete. Approximate centerline screen only, no XTD, timing, or cancellation validation.</div><div className="mt-1 flex gap-2"><button type="button" disabled={!areas.length} onClick={()=>fitRef.current()} className="border border-amber-400/60 px-2 py-1 disabled:opacity-40">MSI FIT</button><button type="button" aria-expanded={showList} onClick={()=>setShowList(v=>!v)} className="border border-amber-400/60 px-2 py-1">{showList?"HIDE":"SHOW"} OBJECTS ({areas.length})</button></div>{showList&&<div className="mt-1 max-h-40 overflow-auto">{areas.length?areas.map(item=><button key={item.id} type="button" onClick={()=>fitRef.current(item.id)} className="block w-full border-t border-amber-400/20 px-2 py-1 text-left hover:bg-white/10">{item.label} · {item.location} ↗</button>):<div className="p-1">No geographic objects plotted. Coverage may be unavailable.</div>}</div>}</div>;
 }
 
 function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
