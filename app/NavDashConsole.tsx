@@ -214,6 +214,100 @@ function HeadingRose({ heading, day }: { heading: number | null; day: boolean })
   );
 }
 
+
+type BridgeWeather = {
+  windKt?: number | null; windDirectionDeg?: number | null; gustKt?: number | null;
+  waveHeightFt?: number | null; wavePeriodSec?: number | null;
+  pressureHpa?: number | null; airTempF?: number | null;
+};
+
+function WeatherInstrument({ ship, day }: { ship: OwnShip | null; day: boolean }) {
+  const shipRef = useRef(ship);
+  useEffect(() => { shipRef.current = ship; }, [ship]);
+  const hasFix = ship !== null;
+  const [weather, setWeather] = useState<BridgeWeather | null>(null);
+  const [status, setStatus] = useState("WAITING FOR GPS");
+  const [validAt, setValidAt] = useState("");
+  useEffect(() => {
+    setWeather(null);
+    setValidAt("");
+    if (!hasFix) { setStatus("WAITING FOR GPS"); return; }
+    let stopped = false;
+    let controller: AbortController | null = null;
+    const load = async () => {
+      const fix = shipRef.current;
+      if (!fix || Date.now() - fix.lastSeen > WAYPOINT_ETA_FIX_MAX_AGE_MS || controller) return;
+      controller = new AbortController();
+      const active = controller;
+      const timeout = window.setTimeout(() => active.abort(), 65000);
+      setStatus("UPDATING MODEL");
+      // Existing samplers require two points. The second point is only a nearby
+      // support sample; the instrument always reads the first (own-ship) point.
+      const points = [{ lat: fix.lat, lon: fix.lon, distanceNm: 0 },
+        { lat: fix.lat > 89.99 ? fix.lat - .01 : fix.lat + .01, lon: fix.lon, distanceNm: .6 }];
+      const valid = new Date(Math.round(Date.now() / 3600000) * 3600000).toISOString();
+      const read = async (url: string): Promise<BridgeWeather> => {
+        try {
+          const response = await fetch(url, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ points, validTimes: [valid] }), signal: active.signal,
+            cache: "no-store",
+          });
+          if (!response.ok) return {};
+          const data = await response.json();
+          return data?.frames?.[0]?.points?.[0] ?? {};
+        } catch { return {}; }
+      };
+      try {
+        const [atmos, wave] = await Promise.all([read("/api/gfs-atmos-route"), read("/api/gfs-wave-route")]);
+        if (stopped) return;
+        const merged = { ...atmos, waveHeightFt: wave.waveHeightFt, wavePeriodSec: wave.wavePeriodSec };
+        const available = [merged.windKt, merged.waveHeightFt, merged.airTempF, merged.pressureHpa].some(v => typeof v === "number" && Number.isFinite(v));
+        setWeather(available ? merged : null);
+        setValidAt(available ? valid : "");
+        setStatus(available ? "NOAA MODEL" : "WX UNAVAILABLE");
+      } finally { window.clearTimeout(timeout); controller = null; }
+    };
+    void load();
+    const timer = window.setInterval(load, 10 * 60 * 1000);
+    return () => { stopped = true; window.clearInterval(timer); controller?.abort(); };
+  }, [hasFix]);
+  const data = hasFix ? weather : null;
+  const fmt = (value: number | null | undefined, digits = 0) => typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "--";
+  const windDir = data?.windDirectionDeg;
+  const direction = typeof windDir === "number" && Number.isFinite(windDir)
+    ? ["N","NE","E","SE","S","SW","W","NW"][Math.round(((windDir % 360 + 360) % 360) / 45) % 8] : "--";
+  const ink = day ? "#40566a" : "#a0b1bf";
+  const green = day ? "#08754c" : "#65dba3";
+  const ring = day ? "#a4b3bf" : "#344957";
+  const label = !hasFix ? "WAITING FOR GPS" : status;
+  return (
+    <Link href="/route-weather-lab" className="absolute bottom-8 left-3 z-[700] w-[160px] max-[1100px]:w-[132px] rounded-lg" aria-label="Open weather dashboard" title="NOAA model guidance sampled at own-ship GPS position, not onboard observations">
+      <svg viewBox="0 0 260 285" className="block w-full h-auto" role="img" aria-label={label}>
+        <rect x="3" y="3" width="254" height="278" rx="16" fill={day ? "#f7fafc" : "#0b1520"} fillOpacity=".94" stroke={ring}/>
+        <text x="130" y="26" textAnchor="middle" fill={green} fontSize="15" fontWeight="700">WEATHER CONDITIONS</text>
+        <circle cx="68" cy="86" r="39" fill="none" stroke={ring}/>
+        {Array.from({length:36}, (_, i) => <line key={i} x1="68" y1="47" x2="68" y2={i % 9 === 0 ? 56 : 51} transform={`rotate(${i * 10} 68 86)`} stroke={ink}/>)}
+        {["N","E","S","W"].map((d,i) => <text key={d} x={68+49*Math.sin(i*Math.PI/2)} y={90-49*Math.cos(i*Math.PI/2)} textAnchor="middle" fill={ink} fontSize="11">{d}</text>)}
+        {typeof windDir === "number" && Number.isFinite(windDir) && <g transform={`rotate(${windDir} 68 86)`}><path d="M68 57 L68 113 M59 103 L68 113 L77 103" fill="none" stroke={green} strokeWidth="3"/><circle cx="68" cy="86" r="3" fill={green}/></g>}
+        <text x="137" y="62" fill={ink} fontSize="13">WIND FROM {direction}</text>
+        <text x="137" y="92" fill={green} fontSize="29" fontWeight="700">{fmt(data?.windKt)} kt</text>
+        <text x="137" y="112" fill={ink} fontSize="14">GUST {fmt(data?.gustKt)} kt</text>
+        <line x1="15" x2="245" y1="139" y2="139" stroke={ring}/>
+        {[
+          ["SEAS", fmt(data?.waveHeightFt, 1) + " ft"],
+          ["PERIOD", fmt(data?.wavePeriodSec) + " s"],
+          ["PRESSURE", fmt(data?.pressureHpa) + " hPa"],
+          ["AIR TEMP", fmt(data?.airTempF) + " °F"],
+        ].map(([name, value], i) => <g key={name}><text x="18" y={159+i*24} fill={ink} fontSize="15">{name}</text><text x="242" y={159+i*24} textAnchor="end" fill={green} fontSize="16" fontWeight="600">{value}</text></g>)}
+        <line x1="15" x2="245" y1="237" y2="237" stroke={ring}/>
+        <text x="130" y="253" textAnchor="middle" fill={ink} fontSize="12" fontWeight="600">{label}</text>
+        <text x="130" y="269" textAnchor="middle" fill={ink} fontSize="11">{hasFix && validAt ? `VALID ${validAt.slice(5,10)} ${validAt.slice(11,16)}Z` : "MODEL · NOT OBSERVED"}</text>
+      </svg>
+    </Link>
+  );
+}
+
 export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?: boolean }) {
   const { nightMode, toggleTheme } = useBridgeTheme();
   const day = !nightMode;
@@ -441,6 +535,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
             </div>
             <div id="v12-map" className="relative h-[calc(100vh-122px)] min-h-[650px] w-full overflow-hidden bg-[#0a141d] max-[900px]:min-h-[420px]" />
             {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} />}
+            {bridgeLayout && <WeatherInstrument day={day} ship={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip : null} />}
           </section>
 
           <aside className="min-w-[330px] max-[900px]:min-w-0">
