@@ -114,6 +114,8 @@ export default function MsiPage() {
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
+  const [egcTypeFilter, setEgcTypeFilter] = useState("");
+  const [egcSort, setEgcSort] = useState<"received" | "type">("received");
   const [selected, setSelected] = useState<WarningItem | null>(null);
 
   const [egcSnapshot, setEgcSnapshot] = useState<EgcSnapshot | null>(null);
@@ -227,16 +229,31 @@ export default function MsiPage() {
     );
   }, [feed, receiverFallback, query]);
 
+  const egcType = (message: EgcMessage) => message.type?.trim().toUpperCase() || "UNKNOWN";
+  const egcTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const message of egcSnapshot?.messages ?? []) {
+      const type = egcType(message);
+      counts.set(type, (counts.get(type) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [egcSnapshot?.messages]);
+
   const egcMessages = useMemo(() => {
-    const source = egcSnapshot?.messages ?? [];
     const needle = query.trim().toLowerCase();
-    if (!needle) return source;
-    return source.filter(message =>
-      `${message.filename} ${message.type} ${message.sequence} ${message.priority} ${message.navarea} ${message.warningNumber} ${message.body}`
-        .toLowerCase()
-        .includes(needle)
+    const filtered = (egcSnapshot?.messages ?? []).filter(message =>
+      (!egcTypeFilter || egcType(message) === egcTypeFilter) &&
+      (!needle || `${message.filename} ${message.type} ${message.sequence} ${message.priority} ${message.navarea} ${message.warningNumber} ${message.body}`
+        .toLowerCase().includes(needle))
     );
-  }, [egcSnapshot?.messages, query]);
+    if (egcSort === "type") filtered.sort((a, b) => egcType(a).localeCompare(egcType(b)) ||
+      (Date.parse(b.receivedAt || b.modifiedAt) || 0) - (Date.parse(a.receivedAt || a.modifiedAt) || 0));
+    return filtered;
+  }, [egcSnapshot?.messages, query, egcTypeFilter, egcSort]);
+
+  useEffect(() => {
+    if (sourceMode === "FELCOM") setEgcSelected(current => egcMessages.find(message => message.id === current?.id) ?? egcMessages[0] ?? null);
+  }, [sourceMode, egcMessages]);
 
   useEffect(() => {
     if (sourceMode === "NGA") setSelected(current => warnings.find(warning => warning.id === current?.id) ?? warnings[0] ?? null);
@@ -365,6 +382,21 @@ export default function MsiPage() {
                 placeholder="warning no., NAVAREA, cable, debris..."
                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm font-bold text-slate-100 outline-none placeholder:text-slate-600 focus:border-[#c9a227]/60"
               />
+              {isFelcom && (
+                <div className="mt-3 space-y-2">
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-500" htmlFor="egc-type-filter">Message type</label>
+                  <select id="egc-type-filter" value={egcTypeFilter} onChange={event => setEgcTypeFilter(event.target.value)} className="w-full rounded-xl border border-white/10 bg-[#071019] px-3 py-2 text-sm font-bold text-slate-100">
+                    <option value="">ALL TYPES ({egcSnapshot?.messages.length ?? 0})</option>
+                    {egcTypes.map(([type, count]) => <option key={type} value={type}>{type} ({count})</option>)}
+                    {egcTypeFilter && !egcTypes.some(([type]) => type === egcTypeFilter) && <option value={egcTypeFilter}>{egcTypeFilter} (0)</option>}
+                  </select>
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-500" htmlFor="egc-sort">Sort by</label>
+                  <select id="egc-sort" value={egcSort} onChange={event => setEgcSort(event.target.value === "type" ? "type" : "received")} className="w-full rounded-xl border border-white/10 bg-[#071019] px-3 py-2 text-sm font-bold text-slate-100">
+                    <option value="received">RECEIVER ORDER (DEFAULT)</option>
+                    <option value="type">MESSAGE TYPE (A–Z)</option>
+                  </select>
+                </div>
+              )}
               <div className="mt-3 space-y-1 text-xs font-black uppercase tracking-wider text-slate-500">
                 <div className="flex items-center justify-between"><span>Messages</span><span>{!isFelcom && !feed?.ok ? `${displayedCount} RECEIVED/CACHED` : displayedCount}</span></div>
                 <div className="flex items-center justify-between"><span>Updated</span><span>{formatUtc(updatedAt)}</span></div>
