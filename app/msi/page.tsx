@@ -61,7 +61,14 @@ const REGIONAL_SOURCES = [
   { label: "JAPAN LOCAL WARNINGS", authority: "Japan Coast Guard", href: "https://www1.kaiho.mlit.go.jp/TUHO/keiho/local_nw_en.html", detail: "Regional coast guard and port warnings." },
   { label: "KOREA WARNINGS", authority: "Korea Hydrographic and Oceanographic Agency", href: "https://www.khoa.go.kr/nwb", detail: "Official Korean navigational warning board; availability not verified." },
 ] as const;
-const AREAS = ["XII", "HYDROPAC", "IV", "HYDROLANT"] as const;
+const AREAS = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX","XXI","HYDROPAC","HYDROLANT"] as const;
+const NGA_AREAS = new Set<string>(["IV","XII","HYDROPAC","HYDROLANT"]);
+const areaLabel = (value: string) => value.startsWith("HYDRO") ? value : `NAVAREA ${value}`;
+function normalizedArea(value: string) {
+  const clean = value.trim().toUpperCase().replace(/^NAVAREA\s*/, "");
+  const n = Number(clean);
+  return Number.isInteger(n) && n >= 1 && n <= 21 ? AREAS[n-1] : clean;
+}
 type Area = (typeof AREAS)[number];
 type SourceMode = "FELCOM" | "NGA";
 
@@ -120,6 +127,11 @@ export default function MsiPage() {
     setFeed(null);
     setSelected(null);
     setLoading(true);
+    if (!NGA_AREAS.has(targetArea)) {
+      setFeed({ ok: false, area: targetArea, error: "Independent online feed not yet connected. Showing available shipboard messages below." });
+      setLoading(false);
+      return;
+    }
     try {
       const response = await fetch(`/api/msi/nga?area=${encodeURIComponent(targetArea)}`, { cache: "no-store" });
       const data = (await response.json()) as FeedResponse;
@@ -205,14 +217,15 @@ export default function MsiPage() {
     };
   }, []);
 
+  const receiverFallback = useMemo<WarningItem[]>(() => (egcSnapshot?.messages ?? []).filter(message => normalizedArea(message.navarea || "") === area || (message.isCancellation && normalizedArea(message.cancelledNavarea || "") === area)).map(message => ({ id: "egc:" + message.id, area: areaLabel(area), number: message.warningNumber || message.sequence || "EGC", body: message.body, issueDate: message.receivedAt || undefined, authority: "FELCOM 19 RECEIVED MESSAGE", subregion: message.isCancellation ? "CANCELLATION" : "ACTIVE STATUS NOT VERIFIED" })), [egcSnapshot?.messages, area]);
   const warnings = useMemo(() => {
-    const source = feed?.warnings ?? [];
+    const source = feed?.ok ? feed.warnings ?? [] : [...receiverFallback, ...(feed?.warnings ?? [])];
     const needle = query.trim().toLowerCase();
     if (!needle) return source;
     return source.filter(warning =>
       `${warning.number} ${warning.area} ${warning.subregion ?? ""} ${warning.body}`.toLowerCase().includes(needle)
     );
-  }, [feed?.warnings, query]);
+  }, [feed, receiverFallback, query]);
 
   const egcMessages = useMemo(() => {
     const source = egcSnapshot?.messages ?? [];
@@ -225,6 +238,9 @@ export default function MsiPage() {
     );
   }, [egcSnapshot?.messages, query]);
 
+  useEffect(() => {
+    if (sourceMode === "NGA") setSelected(current => warnings.find(warning => warning.id === current?.id) ?? warnings[0] ?? null);
+  }, [sourceMode, warnings]);
   const isFelcom = sourceMode === "FELCOM";
   const displayedCount = isFelcom ? egcMessages.length : warnings.length;
   const updatedAt = isFelcom ? egcSnapshot?.scannedAt : feed?.fetchedAt;
@@ -284,7 +300,7 @@ export default function MsiPage() {
                     : "border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10"
                 }`}
               >
-                {item === "XII" || item === "IV" ? `NAVAREA ${item}` : item}
+                {areaLabel(item)}
               </button>
             ))}
             <a href={MNZ_URL} target="_blank" rel="noreferrer" className="rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2 text-sm font-black text-slate-300 transition hover:bg-white/10">
@@ -328,11 +344,11 @@ export default function MsiPage() {
               ) : (
                 <a href={NGA_URL} target="_blank" rel="noreferrer" className="mt-3 block rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/10 p-3 transition hover:bg-[#22d3ee]/15">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-black">NGA MSI</span>
+                    <span className="font-black">{NGA_AREAS.has(area) ? "NGA MSI" : "REGIONAL COVERAGE"}</span>
                     <span className={`h-2.5 w-2.5 rounded-full ${feed?.ok ? "bg-emerald-400" : feed?.stale ? "bg-amber-400" : "bg-rose-400"}`} />
                   </div>
                   <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">
-                    Official active broadcast-warning feed. Currently displaying {area === "XII" || area === "IV" ? `NAVAREA ${area}` : area}.
+                    {NGA_AREAS.has(area) ? "Official NGA feed with receiver fallback when unavailable." : "Online feed not connected; received shipboard messages only."} {areaLabel(area)}.
                   </p>
                 </a>
               )}
@@ -350,7 +366,7 @@ export default function MsiPage() {
                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm font-bold text-slate-100 outline-none placeholder:text-slate-600 focus:border-[#c9a227]/60"
               />
               <div className="mt-3 space-y-1 text-xs font-black uppercase tracking-wider text-slate-500">
-                <div className="flex items-center justify-between"><span>Messages</span><span>{!isFelcom && !feed?.ok && !feed?.stale ? "UNAVAILABLE" : displayedCount}</span></div>
+                <div className="flex items-center justify-between"><span>Messages</span><span>{!isFelcom && !feed?.ok ? `${displayedCount} RECEIVED/CACHED` : displayedCount}</span></div>
                 <div className="flex items-center justify-between"><span>Updated</span><span>{formatUtc(updatedAt)}</span></div>
               </div>
             </div>
@@ -449,8 +465,8 @@ export default function MsiPage() {
             <div className="grid min-h-[620px] gap-4 xl:grid-cols-[390px_minmax(0,1fr)]">
               <div className="rounded-2xl border border-white/10 bg-white/[0.045] p-3">
                 <div className="mb-3 px-1">
-                  <div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{area === "XII" || area === "IV" ? `NAVAREA ${area}` : area}</div>
-                  <div className="text-sm font-black text-slate-200">ACTIVE NGA WARNINGS</div>
+                  <div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{areaLabel(area)}</div>
+                  <div className="text-sm font-black text-slate-200">{feed?.ok ? "ACTIVE NGA WARNINGS" : "RECEIVED / CACHED WARNINGS"}</div>
                 </div>
                 <div className="max-h-[570px] space-y-2 overflow-y-auto pr-1">
                   {loading && <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-sm font-bold text-slate-400">Retrieving official warnings...</div>}
@@ -461,7 +477,7 @@ export default function MsiPage() {
                     const preview = warning.body.replace(/\s+/g, " ").slice(0, 190);
                     return (
                       <button key={warning.id} type="button" onClick={() => setSelected(warning)} className={`w-full rounded-xl border p-3 text-left transition ${active ? "border-[#c9a227] bg-[#c9a227]/15" : "border-white/10 bg-black/15 hover:bg-white/[0.06]"}`}>
-                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{feed?.stale ? "STALE" : "ACTIVE"}</span></div>
+                        <div className="flex items-center justify-between gap-3"><span className="font-black text-slate-100">{warning.area} {warning.number}</span><span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{warning.id.startsWith("egc:") ? "RECEIVED" : feed?.stale ? "STALE" : "ACTIVE"}</span></div>
                         <p className="mt-1 text-xs font-semibold leading-5 text-slate-400">{preview}{warning.body.length > 190 ? "…" : ""}</p>
                       </button>
                     );
@@ -474,9 +490,9 @@ export default function MsiPage() {
                   <>
                     <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
                       <div><div className="text-xs font-black uppercase tracking-[0.16em] text-[#c9a227]">{selected.area} WARNING</div><h2 className="mt-1 text-2xl font-black">{selected.number}</h2>{selected.issueDate && <div className="mt-1 text-xs font-bold text-slate-500">ISSUED {selected.issueDate}</div>}</div>
-                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">{feed?.stale ? "STALE • NOT VERIFIED ACTIVE" : "Active on NGA source"}</span>
+                      <span className="w-fit rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-300">{selected.id.startsWith("egc:") ? "RECEIVED • NOT VERIFIED ACTIVE" : feed?.stale ? "STALE • NOT VERIFIED ACTIVE" : "Active on NGA source"}</span>
                     </div>
-                    <button type="button" className="mt-3 rounded-lg border border-white/20 px-3 py-2 text-xs font-black" onClick={() => printWarning(`${selected.area} ${selected.number}`, selected.body, `${feed?.source || NGA_URL} | Retrieved ${formatUtc(feed?.fetchedAt)}${feed?.stale ? " | STALE - VERIFY AGAINST BROADCASTS" : ""}`)}>PRINT WARNING</button>
+                    <button type="button" className="mt-3 rounded-lg border border-white/20 px-3 py-2 text-xs font-black" onClick={() => printWarning(`${selected.area} ${selected.number}`, selected.body, selected.id.startsWith("egc:") ? `FELCOM 19 | Received ${formatUtc(selected.issueDate)} | Active status not verified` : `${feed?.source || NGA_URL} | Retrieved ${formatUtc(feed?.fetchedAt)}${feed?.stale ? " | STALE - VERIFY AGAINST BROADCASTS" : ""}`)}>PRINT WARNING</button>
                     <pre className="mt-5 whitespace-pre-wrap break-words font-mono text-[13px] font-semibold leading-6 text-slate-200">{selected.body}</pre>
                   </>
                 ) : (
