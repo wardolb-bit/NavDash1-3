@@ -176,6 +176,72 @@ function mapInstance() {
   return null;
 }
 
+
+type MsiWarning = { id: string; area: string; number: string; body: string };
+function MsiOverlay({ enabled }: { enabled: boolean }) {
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let cleanup = () => {};
+    let timer: number | undefined;
+    const abort = new AbortController();
+    const run = async () => {
+      const map = mapInstance();
+      if (!map) { timer = window.setTimeout(run, 500); return; }
+      try {
+        setStatus("MSI: retrieving NGA warnings...");
+        const L = await import("leaflet");
+        const results = await Promise.allSettled(["XII", "HYDROPAC", "IV", "HYDROLANT"].map(async area => {
+          const response = await fetch("/api/msi/nga?area=" + area, { cache: "no-store", signal: abort.signal });
+          const data = await response.json();
+          if (!response.ok || data.ok !== true || !Array.isArray(data.warnings)) throw new Error(area);
+          return data.warnings as MsiWarning[];
+        }));
+        if (cancelled) return;
+        const layer = L.layerGroup().addTo(map);
+        cleanup = () => { layer.remove(); };
+        const seen = new Set<string>();
+        let count = 0, unmapped = 0;
+        const failed = results.filter(result => result.status === "rejected").length;
+        for (const result of results) {
+          if (result.status !== "fulfilled") continue;
+          for (const warning of result.value) {
+            if (!warning.body || seen.has(warning.id)) continue;
+            seen.add(warning.id);
+            // Only explicit degree-minute hemisphere pairs; never infer a boundary from a list.
+            const pattern = /(\d{1,2})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([NS])[\s,;/]+(\d{1,3})[°º\-\s]+(\d{1,2}(?:\.\d+)?)['′\s]*([EW])/gi;
+            let found = false;
+            for (const m of warning.body.matchAll(pattern)) {
+              const lat = (Number(m[1]) + Number(m[2]) / 60) * (m[3].toUpperCase() === "S" ? -1 : 1);
+              const lon = (Number(m[4]) + Number(m[5]) / 60) * (m[6].toUpperCase() === "W" ? -1 : 1);
+              if (Number(m[2]) >= 60 || Number(m[5]) >= 60 || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+              const popup = document.createElement("div");
+              const title = document.createElement("strong");
+              title.textContent = warning.area + " " + warning.number + " • coordinate reference only";
+              const body = document.createElement("pre");
+              body.style.cssText = "white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px";
+              body.textContent = warning.body;
+              popup.append(title, body);
+              L.circleMarker([lat, lon], { radius: 6, color: "#f59e0b", weight: 2, fillOpacity: .4 }).bindPopup(popup, { maxWidth: 360 }).addTo(layer);
+              found = true;
+              count++;
+            }
+            if (!found) unmapped++;
+          }
+        }
+        setStatus("NGA only • " + count + " coordinate references • " + unmapped + " warnings not mapped • " + failed + "/4 feeds failed • NOT route clearance");
+      } catch {
+        if (!cancelled) setStatus("MSI unavailable • verify original broadcasts");
+      }
+    };
+    void run();
+    return () => { cancelled = true; abort.abort(); if (timer !== undefined) window.clearTimeout(timer); cleanup(); };
+  }, [enabled]);
+  if (!enabled) return null;
+  return <div className="absolute left-2 top-12 z-[1000] max-w-[80%] border border-amber-400/50 bg-[#071019]/95 px-2 py-1 text-[10px] font-bold text-amber-200">{status || "MSI loading"} <Link href="/msi" className="underline">Open MSI</Link></div>;
+}
+
 function HeadingRose({ heading, cog, day }: { heading: number | null; cog: number | null; day: boolean }) {
   const valid = heading !== null && Number.isFinite(heading) && heading >= 0 && heading < 360;
   const value = valid ? heading : null;
@@ -326,6 +392,7 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
   const [aisStatus, setAisStatus] = useState("GPS CHECK");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [vectorOn, setVectorOn] = useState(true);
+  const [msiOn, setMsiOn] = useState(false);
   const [aisOn, setAisOn] = useState(true);
   const [waypointEtaFixExpired, setWaypointEtaFixExpired] = useState(false);
   const ownShipLastSeen = ownShip?.lastSeen;
@@ -539,7 +606,9 @@ export default function NavDashConsole({ bridgeLayout = false }: { bridgeLayout?
               <button onClick={fitRoute} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${control}`}>ROUTE FIT</button>
               <button onClick={() => setVectorOn((v) => !v)} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${vectorOn ? "border-wardGold/60 text-wardGold" : control}`}>VECTOR {vectorOn ? "ON" : "OFF"}</button>
               <button onClick={() => setAisOn((v) => !v)} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${aisOn ? "border-cyan-400/60 text-cyan-400" : control}`}>AIS {aisOn ? "ON" : "OFF"}</button>
+              {bridgeLayout && <button onClick={() => setMsiOn(v => !v)} aria-pressed={msiOn} className={`h-7 border px-2.5 text-[9px] font-black tracking-[.08em] ${msiOn ? "border-amber-400/60 text-amber-400" : control}`}>MSI {msiOn ? "ON" : "OFF"}</button>}
             </div>
+            {bridgeLayout && <MsiOverlay enabled={msiOn} />}
             <div id="v12-map" className="relative h-[calc(100vh-122px)] min-h-[650px] w-full overflow-hidden bg-[#0a141d] max-[900px]:min-h-[420px]" />
             {bridgeLayout && <HeadingRose day={day} heading={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.heading ?? null : null} cog={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip?.cog ?? null : null} />}
             {bridgeLayout && <WeatherInstrument day={day} ship={aisStatus === "GPS LIVE" && !waypointEtaFixExpired ? ownShip : null} />}
