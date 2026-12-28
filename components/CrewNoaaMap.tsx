@@ -298,6 +298,147 @@ export function CrewNoaaMap({ route, ship, nightMode: _nightMode }: { route: Rou
     };
   }, [route, ship?.lat, ship?.lon, ship?.cog, ship?.heading]);
 
+
+  // Advisory coastline proximity only: not MARPOL baselines or discharge clearance.
+  useEffect(() => {
+    let disposed = false;
+    let cleanup = () => {};
+    let timer = 0;
+    async function setup() {
+      const map = mapRef.current;
+      if (!map) { timer = window.setTimeout(() => { if (!disposed) void setup(); }, 100); return; }
+      const L = await import("leaflet");
+      if (disposed) return;
+      type CoastPoint = { lat: number; lon: number };
+      let enabled = false;
+      let controller: AbortController | null = null;
+      let generation = 0;
+      let debounce = 0;
+      let ways: CoastPoint[][] = [];
+      let loadedBounds: import("leaflet").LatLngBounds | null = null;
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "position:absolute;pointer-events:none;";
+      const pane = map.createPane("crewCoastalBuffer");
+      pane.style.zIndex = "390";
+      pane.style.pointerEvents = "none";
+      pane.appendChild(canvas);
+      const mask = document.createElement("canvas");
+      const control = new L.Control({ position: "topright" });
+      const wrapper = L.DomUtil.create("div", "leaflet-bar");
+      wrapper.style.cssText = "background:#fff;color:#17212b;max-width:220px;padding:6px;font:11px/1.35 sans-serif;";
+      const button = L.DomUtil.create("button", "", wrapper);
+      button.type = "button";
+      button.textContent = "12 NM: OFF";
+      button.style.cssText = "font-weight:bold;padding:5px;cursor:pointer;";
+      button.setAttribute("aria-pressed", "false");
+      const status = L.DomUtil.create("div", "", wrapper);
+      status.setAttribute("role", "status");
+      status.textContent = "Coastline estimate only";
+      L.DomEvent.disableClickPropagation(wrapper);
+      L.DomEvent.disableScrollPropagation(wrapper);
+      control.onAdd = () => wrapper;
+      control.addTo(map);
+      function draw() {
+        const size = map.getSize();
+        const origin = map.containerPointToLayerPoint([0, 0]);
+        L.DomUtil.setPosition(canvas, origin);
+        canvas.width = mask.width = size.x;
+        canvas.height = mask.height = size.y;
+        const ctx = canvas.getContext("2d"), m = mask.getContext("2d");
+        if (!ctx || !m || !enabled || !loadedBounds) return;
+        const center = map.getCenter().lng;
+        // Draw a union of round-ended coastal segments. Scale each segment
+        // locally using a northward 12 NM offset in spherical Mercator.
+        function strokes(c: CanvasRenderingContext2D, extra: number) {
+          c.lineCap = "round"; c.lineJoin = "round";
+          for (const way of ways) {
+            for (let i = 1; i < way.length; i++) {
+              const a = way[i - 1], b = way[i];
+              const lat = (a.lat + b.lat) / 2;
+              const lon = nearLon(a.lon, center);
+              const p = map.latLngToContainerPoint([a.lat, lon]);
+              const q = map.latLngToContainerPoint([b.lat, nearLon(b.lon, lon)]);
+              const delta = deg(12 / 3440.065);
+              const mid = map.latLngToContainerPoint([lat, lon]);
+              const edge = map.latLngToContainerPoint([Math.min(85, lat + delta), lon]);
+              const radius = Math.abs(edge.y - mid.y);
+              if (!Number.isFinite(radius) || radius <= 0) continue;
+              if (Math.max(p.x,q.x)+radius < 0 || Math.min(p.x,q.x)-radius > size.x || Math.max(p.y,q.y)+radius < 0 || Math.min(p.y,q.y)-radius > size.y) continue;
+              c.lineWidth = 2 * radius + extra;
+              c.beginPath(); c.moveTo(p.x,p.y); c.lineTo(q.x,q.y); c.stroke();
+            }
+          }
+        }
+        m.strokeStyle = "#d99a17"; strokes(m, 0);
+        ctx.globalAlpha = 0.12; ctx.drawImage(mask, 0, 0); ctx.globalAlpha = 1;
+        // Use a second mask to outline the merged buffer, not individual ways.
+        const outline = document.createElement("canvas");
+        outline.width = size.x; outline.height = size.y;
+        const o = outline.getContext("2d");
+        if (o) {
+          o.strokeStyle = "#d99a17"; strokes(o, 3);
+          o.globalCompositeOperation = "destination-out"; o.drawImage(mask, 0, 0);
+          ctx.drawImage(outline, 0, 0);
+        }
+      }
+      async function load() {
+        if (!enabled || disposed) return;
+        const bounds = map.getBounds() as import("leaflet").LatLngBounds;
+        const south = bounds.getSouth(), north = bounds.getNorth();
+        const west = bounds.getWest(), east = bounds.getEast();
+        if (map.getZoom() < 7 || north-south > 6 || east-west > 8 || Math.max(Math.abs(south),Math.abs(north)) > 78) {
+          generation++; controller?.abort(); loadedBounds = null; ways = []; draw();
+          status.textContent = "Zoom in for coastal data; unavailable at this scale.";
+          return;
+        }
+        if (loadedBounds?.contains(bounds)) { draw(); return; }
+        const id = ++generation;
+        controller?.abort(); controller = new AbortController();
+        loadedBounds = null; ways = []; draw();
+        status.textContent = "Loading coastline…";
+        const padLat = 0.35;
+        const padLon = 0.35 / Math.cos(rad(Math.max(Math.abs(south),Math.abs(north))+padLat));
+        const s = south-padLat, n = north+padLat, w = west-padLon, e = east+padLon;
+        const wrap = (x: number) => ((x+180)%360+360)%360-180;
+        const query = "[out:json][timeout:25];way[natural=coastline]("+[s,wrap(w),n,wrap(e)].join(",")+");out geom;";
+        try {
+          const response = await fetch("https://overpass-api.de/api/interpreter", { method:"POST", body:new URLSearchParams({data:query}), signal:controller.signal });
+          if (!response.ok) throw new Error("Coastline unavailable");
+          const data = await response.json();
+          if (data.remark || !Array.isArray(data.elements)) throw new Error("Incomplete data");
+          if (disposed || id !== generation || !enabled) return;
+          ways = data.elements.filter((x: any) => Array.isArray(x.geometry)).map((x: any) => x.geometry.filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lon)));
+          // Only reuse the inner coverage area, retaining padding for the buffer.
+          loadedBounds = L.latLngBounds([south-padLat/4,west-padLon/4],[north+padLat/4,east+padLon/4]);
+          status.textContent = ways.length ? "OSM coastline estimate • not discharge clearance" : "No coast returned • distance unknown";
+          draw();
+        } catch {
+          if (disposed || id !== generation || !enabled) return;
+          status.textContent = "Coastline unavailable • distance unknown";
+        }
+      }
+      function moved() {
+        if (!enabled) return;
+        if (!loadedBounds?.contains(map.getBounds())) { loadedBounds = null; ways = []; generation++; controller?.abort(); status.textContent = "Updating coastline…"; }
+        draw(); window.clearTimeout(debounce); debounce = window.setTimeout(() => void load(), 500);
+      }
+      button.onclick = () => {
+        enabled = !enabled;
+        button.textContent = enabled ? "12 NM: ON" : "12 NM: OFF";
+        button.setAttribute("aria-pressed", String(enabled));
+        if (enabled) void load();
+        else { generation++; controller?.abort(); window.clearTimeout(debounce); draw(); status.textContent = "Coastline estimate only"; }
+      };
+      map.on("moveend zoomend resize", moved);
+      cleanup = () => {
+        controller?.abort(); generation++; window.clearTimeout(debounce);
+        map.off("moveend zoomend resize", moved); control.remove(); canvas.remove();
+      };
+    }
+    void setup();
+    return () => { disposed = true; window.clearTimeout(timer); cleanup(); };
+  }, []);
+
   useEffect(() => {
     return () => {
       mapRef.current?.remove();
