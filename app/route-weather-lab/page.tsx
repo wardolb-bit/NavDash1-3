@@ -466,7 +466,7 @@ export default function RouteWeatherLabPage() {
         if (!daySeamarkLayer) {
           daySeamarkLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
         }
-        dayBaseLayer.setOpacity(night ? 0.48 : 1);
+        dayBaseLayer.setOpacity(night ? 0.55 : 1);
         dayBaseLayer.setZIndex(0);
         daySeamarkLayer.setZIndex(1);
 
