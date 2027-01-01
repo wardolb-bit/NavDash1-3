@@ -51,10 +51,9 @@ export function EncScaleAwareLayer() {
     let cancelled = false;
     let timer = 0;
     let chartLayer: any = null;
-    let nightBaseLayer: any = null;
     let mapRef: any = null;
     let previousBackground = "";
-    const baseLayers: Array<{ layer: any; opacity: number }> = [];
+    const baseLayers: Array<{ layer: any; opacity: number; filter: string; zIndex: number | undefined }> = [];
 
     if (nightMode) {
       try { window.localStorage.setItem(BRIGHTNESS_STORAGE_KEY, String(NIGHT_BRIGHTNESS)); } catch {}
@@ -62,7 +61,12 @@ export function EncScaleAwareLayer() {
 
     const restoreBaseLayers = () => {
       for (const item of baseLayers) {
-        try { item.layer.setOpacity?.(item.opacity); } catch {}
+        try {
+          item.layer.setOpacity?.(item.opacity);
+          const container = item.layer.getContainer?.();
+          if (container) container.style.filter = item.filter;
+          if (item.zIndex !== undefined) item.layer.setZIndex?.(item.zIndex);
+        } catch {}
       }
       if (mapRef) {
         try { mapRef.getContainer().style.background = previousBackground; } catch {}
@@ -99,29 +103,21 @@ export function EncScaleAwareLayer() {
         }
         if (url.includes(OSM_FRAGMENT) || url.includes(OPENSEAMAP_FRAGMENT)) {
           const opacity = Number(layer?.options?.opacity);
-          baseLayers.push({ layer, opacity: Number.isFinite(opacity) ? opacity : 1 });
+          baseLayers.push({ layer, opacity: Number.isFinite(opacity) ? opacity : 1, filter: layer.getContainer?.()?.style.filter || "", zIndex: layer.options?.zIndex });
         }
       }
 
       if (nightMode) {
         for (const item of baseLayers) {
-          try { item.layer.setOpacity?.(0); } catch {}
+          const url = String(item.layer?._url || "");
+          const container = item.layer.getContainer?.();
+          if (url.includes(OSM_FRAGMENT)) {
+            item.layer.setOpacity?.(1);
+            if (container) container.style.filter = "grayscale(1) invert(1) brightness(0.48) contrast(0.9)";
+            item.layer.setZIndex?.(0);
+          }
         }
         try { map.getContainer().style.background = "#071019"; } catch {}
-
-        nightBaseLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 19,
-          className: "navdash-night-basemap",
-          attribution: "© OpenStreetMap contributors",
-        }).addTo(map);
-        const applyNightBasemapFilter = () => {
-          const container = nightBaseLayer?.getContainer?.();
-          if (container instanceof HTMLElement) {
-            container.style.filter = "grayscale(1) invert(1) brightness(0.48) contrast(0.9)";
-          }
-        };
-        nightBaseLayer.on?.("load", applyNightBasemapFilter);
-        applyNightBasemapFilter();
 
         chartLayer = L.tileLayer.wms(NAVDASH_ENC_FRAGMENT, {
           layers: "1,2,3,4,5,6,7",
@@ -162,9 +158,6 @@ export function EncScaleAwareLayer() {
       window.removeEventListener(BRIGHTNESS_EVENT, onBrightnessChange);
       if (chartLayer && mapRef) {
         try { mapRef.removeLayer(chartLayer); } catch {}
-      }
-      if (nightBaseLayer && mapRef) {
-        try { mapRef.removeLayer(nightBaseLayer); } catch {}
       }
       restoreBaseLayers();
     };
