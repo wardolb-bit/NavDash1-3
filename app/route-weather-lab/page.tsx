@@ -403,7 +403,6 @@ export default function RouteWeatherLabPage() {
     let encLayer: any = null;
     let dayBaseLayer: any = null;
     let daySeamarkLayer: any = null;
-    let nightBaseLayer: any = null;
 
     async function init() {
       if (!mapEl.current || mapRef.current) return;
@@ -453,33 +452,22 @@ export default function RouteWeatherLabPage() {
 
       const createMapLayers = (night: boolean) => {
         removeLayer(encLayer);
-        removeLayer(dayBaseLayer);
-        removeLayer(daySeamarkLayer);
-        removeLayer(nightBaseLayer);
         encLayer = null;
-        dayBaseLayer = null;
-        daySeamarkLayer = null;
-        nightBaseLayer = null;
 
         if (mapEl.current) mapEl.current.style.background = night ? "#071019" : "#dbe5e8";
 
-        if (!night) {
+        if (!dayBaseLayer) {
           dayBaseLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
-          daySeamarkLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
-        } else {
-          nightBaseLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            maxZoom: 19,
-            className: "navdash-night-basemap",
-          }).addTo(map);
-          const applyNightBasemapFilter = () => {
-            const container = nightBaseLayer?.getContainer?.();
-            if (container) {
-              container.style.filter = "grayscale(1) invert(1) brightness(0.48) contrast(0.9)";
-            }
-          };
-          nightBaseLayer.on?.("load", applyNightBasemapFilter);
-          applyNightBasemapFilter();
         }
+        const baseContainer = dayBaseLayer.getContainer?.();
+        if (baseContainer) {
+          baseContainer.style.filter = night ? "grayscale(1) invert(1) brightness(0.48) contrast(0.9)" : "";
+        }
+        if (!daySeamarkLayer) {
+          daySeamarkLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
+        }
+        dayBaseLayer.setZIndex(0);
+        daySeamarkLayer.setZIndex(1);
 
         encLayer = L.tileLayer.wms("/api/noaa-charts/wms", {
           pane: "routeWeatherEnc",
