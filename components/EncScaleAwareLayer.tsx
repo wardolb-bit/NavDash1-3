@@ -113,7 +113,8 @@ export function EncScaleAwareLayer() {
           const container = item.layer.getContainer?.();
           if (url.includes(OSM_FRAGMENT)) {
             item.layer.setOpacity?.(1);
-            if (container) container.style.filter = "grayscale(1) invert(1) brightness(0.48) contrast(0.9)";
+            if (container) container.style.filter = "";
+            item.layer.setOpacity?.(0.48);
             item.layer.setZIndex?.(0);
           }
         }
