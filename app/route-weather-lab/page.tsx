@@ -461,11 +461,12 @@ export default function RouteWeatherLabPage() {
         }
         const baseContainer = dayBaseLayer.getContainer?.();
         if (baseContainer) {
-          baseContainer.style.filter = night ? "grayscale(1) invert(1) brightness(0.48) contrast(0.9)" : "";
+          baseContainer.style.filter = "";
         }
         if (!daySeamarkLayer) {
           daySeamarkLayer = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
         }
+        dayBaseLayer.setOpacity(night ? 0.48 : 1);
         dayBaseLayer.setZIndex(0);
         daySeamarkLayer.setZIndex(1);
 
