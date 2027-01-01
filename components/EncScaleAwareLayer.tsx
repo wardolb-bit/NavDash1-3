@@ -114,7 +114,7 @@ export function EncScaleAwareLayer() {
           if (url.includes(OSM_FRAGMENT)) {
             item.layer.setOpacity?.(1);
             if (container) container.style.filter = "";
-            item.layer.setOpacity?.(0.48);
+            item.layer.setOpacity?.(0.55);
             item.layer.setZIndex?.(0);
           }
         }
